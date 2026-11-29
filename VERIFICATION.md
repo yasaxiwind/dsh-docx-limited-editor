@@ -80,6 +80,18 @@ is the same 14 files.
 | Release gate | `release:check` green before publishing (25 tests, 14 packed files) |
 | Repository metadata | `repository.url`, `homepage`, `bugs` present in the published registry metadata |
 
+- GitHub repository `yasaxiwind/dsh-docx-limited-editor` created
+  (2026-11-29 15:37 CST), public, default branch `main`, topics `dsh-plugin`
+  and `deepseek-harness`.
+- Releases `v0.1.0` and `v0.1.1` created with `dsh-docx-limited-editor-<version>.tgz`
+  assets; uploaded asset digests matched the local SHA-256 values.
+- GitHub Actions: `CI` and `Release` workflows both completed `success` for
+  v0.1.0 and v0.1.1 (`https://github.com/yasaxiwind/dsh-docx-limited-editor/actions`).
+- The fresh-profile install of 0.1.0 from npm was verified; 0.1.1 changes only
+  package metadata, and its packed file set is byte-identical in content to
+  0.1.0 apart from `package.json`, `market/index.json`, `CHANGELOG.md` and this
+  record.
+
 ## Pending
 
 - GitHub repository (`dsh-plugin` topic), tag `v0.1.0`, Release with the registry
