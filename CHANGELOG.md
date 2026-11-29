@@ -2,6 +2,15 @@
 
 All notable changes to this project are recorded here. Versions follow semver.
 
+## 0.1.1 — 2026-11-29
+
+### Changed
+
+- Point `repository`, `homepage` and `bugs` at
+  `github.com/yasaxiwind/dsh-docx-limited-editor`. The plugin marketplace maps
+  an npm package to its repository through `repository.url`, and 0.1.0 was
+  published before the repository existed. No runtime change.
+
 ## 0.1.0 — 2026-11-29
 
 First public release.

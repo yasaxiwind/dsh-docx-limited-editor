@@ -1,11 +1,17 @@
 {
   "name": "dsh-docx-limited-editor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": false,
   "type": "module",
   "description": "Restricted DOCX text editor for the DSH right sidebar: edit paragraph and table-cell text, refuse structural changes, save with a diff and an atomic write.",
   "license": "MIT",
   "author": "dsh-docx-limited-editor contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yasaxiwind/dsh-docx-limited-editor.git"
+  },
+  "homepage": "https://github.com/yasaxiwind/dsh-docx-limited-editor#readme",
+  "bugs": { "url": "https://github.com/yasaxiwind/dsh-docx-limited-editor/issues" },
   "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "docx", "editor", "sidebar"],
   "engines": { "dsh": ">=0.2.2-rc.5" },
   "publishConfig": { "access": "public" },

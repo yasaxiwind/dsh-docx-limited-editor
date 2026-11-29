@@ -24,7 +24,8 @@ const readJson = file => JSON.parse(readFileSync(join(root, file), 'utf8'));
 const pkg = readJson('package.json');
 
 check(pkg.name === 'dsh-docx-limited-editor', 'package name must be dsh-docx-limited-editor');
-check(pkg.version === '0.1.0', `package version must be 0.1.0, got ${String(pkg.version)}`);
+check(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(String(pkg.version)),
+  `package version must be semver, got ${String(pkg.version)}`);
 check(pkg.type === 'module', 'package must be type: module');
 check(pkg.license === 'MIT', 'license must be MIT');
 check(typeof pkg.description === 'string' && pkg.description.length > 20, 'description must be a real one-liner');
@@ -36,7 +37,6 @@ check(pkg.dsh && pkg.dsh.client && pkg.dsh.client.platform === 'web', 'dsh.clien
 check(Array.isArray(pkg.dsh?.client?.inject) && pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-sidebar-documentpreview'),
   'dsh.client.inject must list the document preview package');
 check(Array.isArray(pkg.files) && pkg.files.length > 0, 'files whitelist is required');
-check(pkg.version === readJson('package.json').version, 'version read twice must match');
 
 if (!pkg.repository || typeof pkg.repository.url !== 'string') {
   warn('repository.url is missing: the awesome-dsh-plugin npm mapping needs it (blocked until the GitHub repo is known)');

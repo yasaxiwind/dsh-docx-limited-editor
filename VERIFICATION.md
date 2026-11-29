@@ -59,6 +59,27 @@ Notes:
   `repository.url`, so a follow-up `0.1.1` with those fields is expected before
   or together with the marketplace entry.
 
+## Publish record (0.1.1)
+
+Metadata-only follow-up to 0.1.0 so the published npm metadata points at the
+GitHub repository (`repository`, `homepage`, `bugs`), which the
+awesome-dsh-plugin npm mapping requires. No runtime change; the packed file set
+is the same 14 files.
+
+| Check | Value |
+|---|---|
+| npm package | `dsh-docx-limited-editor@0.1.1` |
+| Published | 2026-11-29 15:41 CST (07:41 UTC) |
+| `dist-tags` | `latest: 0.1.1` |
+| shasum | `6324ce34430c6197e6b445444e98255615eb9eea` |
+| integrity | `sha512-/wm8cKBIvORZWZZ2T/fjzoukjgKocnZab9Agr4PZhuJhKLlnPcqI/7wjTF9zDe8vVgvOQqRsWdz4xy/4P2emyQ==` |
+| Registry tarball | 19,209 bytes, 14 files, SHA-1 matches `dist.shasum` |
+| npmmirror | reports `0.1.1` |
+| Repository | https://github.com/yasaxiwind/dsh-docx-limited-editor |
+| Release | https://github.com/yasaxiwind/dsh-docx-limited-editor/releases/tag/v0.1.1 |
+| Release gate | `release:check` green before publishing (25 tests, 14 packed files) |
+| Repository metadata | `repository.url`, `homepage`, `bugs` present in the published registry metadata |
+
 ## Pending
 
 - GitHub repository (`dsh-plugin` topic), tag `v0.1.0`, Release with the registry
