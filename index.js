@@ -1,0 +1,335 @@
+/**
+ * dsh-docx-limited-editor — Host half.
+ *
+ * Serves two loopback HTTP actions for the sidebar renderer:
+ *   POST /docx-edit/api/read  { sessionId, path }            -> blocks
+ *   POST /docx-edit/api/save  { sessionId, path, expectedVersion, edits }
+ *
+ * Both actions are admitted by the Host's own Connection service (Host/Origin
+ * fence + browser session cookie), and both resolve the path inside the
+ * Session workspace only. Text mutation is delegated to python-docx; this
+ * module owns version guards, atomicity hints, and the wire contract.
+ */
+
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** Plugin identity for cordis rows. */
+export const name = 'dsh-docx-limited-editor';
+
+/** Routes, sessions for the workspace root, and the shared request admission. */
+export const inject = ['webServer', 'sessions', 'connection'];
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PYTHON_SCRIPT = path.join(HERE, 'lib', 'docx_blocks.py');
+const API_PREFIX = '/docx-edit/api';
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_FILE_BYTES = 128 * 1024 * 1024;
+const MAX_EDITS = 5000;
+const MAX_BLOCKS = 5000;
+const PYTHON_TIMEOUT_MS = 60_000;
+
+/** One client-visible failure with its HTTP status and stable code. */
+class RequestError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function sendJson(res, status, value) {
+  const body = JSON.stringify(value);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+function requireString(value, field) {
+  if (typeof value !== 'string' || value === '') {
+    throw new RequestError(400, 'bad-request', `"${field}" must be a non-empty string`);
+  }
+  return value;
+}
+
+async function readJsonBody(req) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > MAX_BODY_BYTES) {
+      throw new RequestError(413, 'too-large', 'request body is too large');
+    }
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks).toString('utf8');
+  if (text.trim() === '') return {};
+  try {
+    const value = JSON.parse(text);
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('not an object');
+    }
+    return value;
+  } catch {
+    throw new RequestError(400, 'bad-request', 'request body is not a JSON object');
+  }
+}
+
+/** Candidate interpreters, most specific first. */
+function pythonCandidates() {
+  const candidates = [];
+  if (typeof process.env.DSH_DOCX_EDITOR_PYTHON === 'string' && process.env.DSH_DOCX_EDITOR_PYTHON !== '') {
+    candidates.push(process.env.DSH_DOCX_EDITOR_PYTHON);
+  }
+  if (typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME !== '') {
+    candidates.push(path.join(process.env.DSH_HOME, 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'python', 'python.exe'));
+  }
+  candidates.push('python', 'python3');
+  return candidates;
+}
+
+let resolvedPython;
+
+function resolvePython() {
+  if (resolvedPython !== undefined) return resolvedPython;
+  for (const candidate of pythonCandidates()) {
+    if (path.isAbsolute(candidate)) {
+      if (existsSync(candidate)) {
+        resolvedPython = candidate;
+        return candidate;
+      }
+      continue;
+    }
+    resolvedPython = candidate;
+    return candidate;
+  }
+  resolvedPython = 'python';
+  return resolvedPython;
+}
+
+/**
+ * Run one python-docx command, feeding `stdinText` and parsing the JSON reply.
+ * @param {string} command - read | save
+ * @param {string} filePath - absolute document path
+ * @param {string} [stdinText] - JSON payload for save
+ */
+function runPython(command, filePath, stdinText) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(resolvePython(), [PYTHON_SCRIPT, command, filePath], {
+      windowsHide: true,
+      env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const out = [];
+    const err = [];
+    let bytes = 0;
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      finish(reject, new RequestError(504, 'timeout', 'document operation timed out'));
+    }, PYTHON_TIMEOUT_MS);
+    child.on('error', (error) => {
+      finish(reject, new RequestError(500, 'python-missing',
+        `cannot start the python interpreter (${error.message}); set DSH_DOCX_EDITOR_PYTHON to one with python-docx installed`));
+    });
+    child.stdout.on('data', (chunk) => {
+      bytes += chunk.length;
+      if (bytes > 64 * 1024 * 1024) {
+        child.kill();
+        finish(reject, new RequestError(500, 'too-large', 'document preview is too large'));
+        return;
+      }
+      out.push(chunk);
+    });
+    child.stderr.on('data', (chunk) => {
+      if (err.length < 64) err.push(chunk);
+    });
+    child.on('close', (code) => {
+      const stdout = Buffer.concat(out).toString('utf8').trim();
+      const stderr = Buffer.concat(err).toString('utf8').trim();
+      let parsed;
+      try {
+        parsed = JSON.parse(stdout);
+      } catch {
+        finish(reject, new RequestError(500, 'python-failed',
+          `python-docx did not answer (exit ${code})${stderr === '' ? '' : `: ${stderr.slice(0, 300)}`}`));
+        return;
+      }
+      if (parsed.ok === true) {
+        finish(resolve, parsed);
+        return;
+      }
+      const error = parsed.error ?? {};
+      const message = typeof error.message === 'string' ? error.message : 'document operation failed';
+      if (/No module named 'docx'/u.test(message)) {
+        finish(reject, new RequestError(500, 'python-docx-missing',
+          'python-docx is not installed for this interpreter; install it or set DSH_DOCX_EDITOR_PYTHON'));
+        return;
+      }
+      const status = error.code === 'refused' ? 422
+        : error.code === 'stale-block' ? 409
+          : error.code === 'file-locked' ? 423
+            : error.code === 'not-found' ? 404
+              : 500;
+      finish(reject, new RequestError(status, typeof error.code === 'string' ? error.code : 'python-error', message));
+    });
+    child.stdin.end(stdinText ?? '', 'utf8');
+  });
+}
+
+/** The Session's authoritative workspace directory. */
+async function sessionCwdOf(ctx, sessionId) {
+  const sessions = ctx.get('sessions');
+  const session = sessions?.get?.(sessionId);
+  if (session !== undefined) {
+    const workingDirectory = ctx.get('workingDirectory');
+    const cwd = workingDirectory?.get?.(session) ?? session.header?.cwd;
+    if (typeof cwd === 'string' && cwd !== '') return cwd;
+  }
+  const fallback = ctx.get('workingDirectory')?.defaultDirectory;
+  if (typeof fallback === 'string' && fallback !== '') return fallback;
+  throw new RequestError(400, 'no-workspace', 'this session has no workspace directory');
+}
+
+/** Resolve a session-relative (or in-workspace absolute) path and fence it. */
+function resolveTarget(cwd, requested) {
+  const normalized = requested.replace(/\\/g, '/');
+  const absolute = path.isAbsolute(normalized) ? path.resolve(normalized) : path.resolve(cwd, normalized);
+  const root = path.resolve(cwd);
+  const fold = value => (process.platform === 'win32' ? value.toLowerCase() : value);
+  const inside = fold(absolute) === fold(root) || fold(absolute).startsWith(`${fold(root)}${path.sep}`);
+  if (!inside) {
+    throw new RequestError(403, 'outside-workspace', 'the file is outside this session workspace');
+  }
+  if (!/\.docx$/iu.test(absolute)) {
+    throw new RequestError(415, 'unsupported-type', 'only .docx files can be edited here');
+  }
+  return absolute;
+}
+
+/** Content identity used to detect a file changed outside the editor. */
+async function versionOf(target) {
+  const data = await fs.readFile(target);
+  return `sha256:${createHash('sha256').update(data).digest('hex')}`;
+}
+
+function sanitizeEdits(value) {
+  if (!Array.isArray(value)) {
+    throw new RequestError(400, 'bad-request', '"edits" must be an array');
+  }
+  if (value.length > MAX_EDITS) {
+    throw new RequestError(413, 'too-many-edits', `at most ${MAX_EDITS} edits per save`);
+  }
+  const edits = [];
+  for (const item of value) {
+    if (item === null || typeof item !== 'object') continue;
+    const id = item.id;
+    const text = item.text;
+    if (typeof id !== 'string' || id === '' || typeof text !== 'string') continue;
+    edits.push({ id, text });
+  }
+  return edits;
+}
+
+async function resolveDocument(ctx, body) {
+  const sessionId = requireString(body.sessionId, 'sessionId');
+  const requested = requireString(body.path, 'path');
+  const cwd = await sessionCwdOf(ctx, sessionId);
+  const target = resolveTarget(cwd, requested);
+  let info;
+  try {
+    info = await fs.stat(target);
+  } catch {
+    throw new RequestError(404, 'not-found', 'the file does not exist');
+  }
+  if (!info.isFile()) throw new RequestError(400, 'not-a-file', 'the path is not a regular file');
+  if (info.size > MAX_FILE_BYTES) {
+    throw new RequestError(413, 'too-large', 'the document is larger than this editor supports');
+  }
+  return target;
+}
+
+async function handleRead(ctx, body) {
+  const target = await resolveDocument(ctx, body);
+  const version = await versionOf(target);
+  const result = await runPython('read', target);
+  if (result.blocks.length > MAX_BLOCKS) {
+    throw new RequestError(413, 'too-many-blocks', `the document has more than ${MAX_BLOCKS} text blocks`);
+  }
+  return { ok: true, version, blocks: result.blocks, stats: result.stats };
+}
+
+async function handleSave(ctx, body) {
+  const target = await resolveDocument(ctx, body);
+  const expected = requireString(body.expectedVersion, 'expectedVersion');
+  const current = await versionOf(target);
+  if (current !== expected) {
+    throw new RequestError(409, 'conflict', 'the file changed on disk; reload before saving');
+  }
+  const edits = sanitizeEdits(body.edits);
+  if (edits.length === 0) {
+    return { ok: true, applied: [], changed: [], version: current };
+  }
+  const result = await runPython('save', target, JSON.stringify({ edits }));
+  const version = await versionOf(target);
+  return { ok: true, applied: result.applied ?? [], changed: result.changed ?? [], version };
+}
+
+function createHandler(ctx) {
+  return async (req, res) => {
+    try {
+      const rejection = ctx.connection.requestRejection(req);
+      if (rejection !== undefined) {
+        res.writeHead(rejection, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+        res.end(rejection === 401 ? 'unauthorized' : 'forbidden');
+        return;
+      }
+      if (req.method !== 'POST') {
+        res.writeHead(405, { allow: 'POST', 'cache-control': 'no-store' });
+        res.end();
+        return;
+      }
+      const pathname = new URL(req.url ?? '/', 'http://dsh.internal').pathname;
+      const action = pathname === `${API_PREFIX}/read` ? 'read'
+        : pathname === `${API_PREFIX}/save` ? 'save'
+          : undefined;
+      if (action === undefined) {
+        sendJson(res, 404, { ok: false, error: { code: 'not-found', message: 'unknown action' } });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const result = action === 'read' ? await handleRead(ctx, body) : await handleSave(ctx, body);
+      sendJson(res, 200, result);
+    } catch (error) {
+      const status = error instanceof RequestError ? error.status : 500;
+      const code = error instanceof RequestError ? error.code : 'internal';
+      const message = error instanceof Error ? error.message : String(error);
+      if (status === 500) ctx.logger?.warn?.('docx-limited-editor: %s', message);
+      sendJson(res, status, { ok: false, error: { code, message } });
+    }
+  };
+}
+
+/**
+ * Register the two actions under one prefix route.
+ * @param {object} ctx - Host plugin context.
+ */
+export function apply(ctx) {
+  ctx.effect(
+    () => ctx.webServer.register({ kind: 'prefix', path: API_PREFIX, handler: createHandler(ctx) }),
+    'docx-limited-editor: api routes',
+  );
+}

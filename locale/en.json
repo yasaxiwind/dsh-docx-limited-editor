@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DOCX restricted editor",
+    "description": "Edit paragraph and table-cell text of a .docx right in the right Sidebar; everything structural stays untouched and saving is version-guarded and atomic.",
+    "detail": "docs/DETAIL.md"
+  }
+}

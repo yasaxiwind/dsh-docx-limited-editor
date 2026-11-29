@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="DOCX restricted editor">
+  <rect x="7" y="5" width="38" height="50" rx="4" fill="none" stroke="#4d6bfe" stroke-width="3.2"/>
+  <path d="M16 17h20M16 26h20M16 35h12" stroke="#4d6bfe" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M38 47l13-13 6 6-13 13-7 1z" fill="#4d6bfe" opacity="0.92"/>
+  <path d="M51 34l3.2-3.2a3.1 3.1 0 0 1 4.4 0l1.6 1.6a3.1 3.1 0 0 1 0 4.4L57 40z" fill="#4d6bfe"/>
+</svg>

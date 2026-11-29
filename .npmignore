@@ -1,0 +1,8 @@
+# Development-only paths kept out of the packed bundle.
+.venv/
+dist/
+tests/
+pytest-of-*/
+__pycache__/
+**/__pycache__/
+*.pyc

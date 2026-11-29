@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DOCX 受限编辑器",
+    "description": "在右侧边栏直接修改 .docx 的段落与表格文字；结构一律不动，保存带版本守卫并原子写回。",
+    "detail": "docs/DETAIL.md"
+  }
+}

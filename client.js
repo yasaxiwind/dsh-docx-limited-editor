@@ -1,0 +1,414 @@
+/**
+ * dsh-docx-limited-editor — browser half.
+ *
+ * Registers a document renderer for `.docx` in the right Sidebar's preview tab
+ * and its body in the keyed document slot. The body reads and writes through
+ * the plugin's own Host actions; the renderer dropdown lets the user fall back
+ * to the stock read-only Office preview for layout review.
+ *
+ * All visible copy goes through the Client locale service under the
+ * `docxLimitedEditor` namespace (Chinese and English baselines).
+ */
+window.__ModuleLoader__.load({
+  id: 'dsh-docx-limited-editor',
+  factory(require) {
+    const React = require('react');
+    const h = React.createElement;
+    const { useCallback, useEffect, useMemo, useRef, useState } = React;
+
+    const RENDERER_ID = 'dsh-docx-limited-editor';
+    const NS = 'docxLimitedEditor';
+    const API = '/docx-edit/api';
+    const FILE_PREFIX = 'dsh-resource://file/';
+
+    const ZH = {
+      'renderer.title': 'DOCX 受限编辑',
+      'action.refresh': '刷新',
+      'action.save': '保存',
+      'status.unsaved': '未保存 {count} 处',
+      'status.noChanges': '无改动',
+      'status.reading': '读取中…',
+      'status.loading': '正在解析文档…',
+      'status.saved': '已保存 {count} 处修改',
+      'diff.title': '本次保存的改动',
+      'footer.editable': '可编辑 {editable} / 共 {total} 段 · 只编辑正文与表格文字，样式、编号、图片、页眉页脚不动',
+      'label.paragraph': '段落 {n}',
+      'label.cell': '表格 {table} · 第 {row} 行第 {column} 列',
+      'empty.text': '（空）',
+      'error.address': '无法解析这个文件的地址',
+      'error.conflictHint': '（点击“刷新”载入磁盘上的版本）',
+      'error.http': '请求失败（HTTP {status}）',
+      'error.unknown': '未知文件',
+      'reason.tracked-changes': '含修订标记',
+      'reason.field': '含域代码',
+      'reason.drawing': '含图片或对象',
+      'reason.content-control': '含内容控件',
+      'reason.hyperlink': '含超链接',
+      'reason.mixed-formatting': '段内混合格式',
+      'reason.line-break': '含换行或制表符',
+      'reason.empty-paragraph': '空段落',
+      'reason.merged-cell': '合并单元格',
+    };
+
+    const EN = {
+      'renderer.title': 'DOCX restricted editor',
+      'action.refresh': 'Refresh',
+      'action.save': 'Save',
+      'status.unsaved': '{count} unsaved',
+      'status.noChanges': 'No changes',
+      'status.reading': 'Loading…',
+      'status.loading': 'Parsing the document…',
+      'status.saved': 'Saved {count} change(s)',
+      'diff.title': 'Changes in this save',
+      'footer.editable': 'Editable {editable} of {total} blocks · text only; styles, numbering, images, headers and footers are untouched',
+      'label.paragraph': 'Paragraph {n}',
+      'label.cell': 'Table {table} · row {row}, column {column}',
+      'empty.text': '(empty)',
+      'error.address': 'Cannot resolve this file address',
+      'error.conflictHint': ' (choose Refresh to load the version on disk)',
+      'error.http': 'Request failed (HTTP {status})',
+      'error.unknown': 'Unknown file',
+      'reason.tracked-changes': 'contains tracked changes',
+      'reason.field': 'contains a field',
+      'reason.drawing': 'contains an image or object',
+      'reason.content-control': 'contains a content control',
+      'reason.hyperlink': 'contains a hyperlink',
+      'reason.mixed-formatting': 'mixed formatting inside the paragraph',
+      'reason.line-break': 'contains a line break or tab',
+      'reason.empty-paragraph': 'empty paragraph',
+      'reason.merged-cell': 'merged table cell',
+    };
+
+    /** Set by `apply`; components read the current locale through it. */
+    let locale = null;
+
+    /** Re-render once whenever the active locale or the dictionaries change. */
+    function useLocaleRevision() {
+      const [revision, setRevision] = useState(0);
+      useEffect(() => {
+        if (!locale) return undefined;
+        return locale.subscribe(() => setRevision(value => value + 1));
+      }, []);
+      return revision;
+    }
+
+    function translate(key, params) {
+      return locale ? locale.t(key, params) : key;
+    }
+
+    /** Read a `dsh-resource://file/session/<id>/<path>` address into its two parts. */
+    function parseAddress(address) {
+      if (typeof address !== 'string' || !address.startsWith(FILE_PREFIX)) return null;
+      const rest = address.slice(FILE_PREFIX.length);
+      const scopeEnd = rest.indexOf('/');
+      if (scopeEnd < 0 || rest.slice(0, scopeEnd) !== 'session') return null;
+      const tail = rest.slice(scopeEnd + 1);
+      const idEnd = tail.indexOf('/');
+      if (idEnd <= 0) return null;
+      try {
+        const sessionId = decodeURIComponent(tail.slice(0, idEnd));
+        const filePath = tail.slice(idEnd + 1).split('/').map(decodeURIComponent).join('/');
+        if (sessionId === '' || filePath === '') return null;
+        return { sessionId, path: filePath };
+      } catch {
+        return null;
+      }
+    }
+
+    async function callApi(action, payload) {
+      const response = await fetch(`${API}/${action}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+        credentials: 'same-origin',
+      });
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+      if (!response.ok || data === null || data.ok !== true) {
+        const error = (data && data.error) || {};
+        const failure = new Error(error.message || translate('error.http', { status: response.status }));
+        failure.code = error.code || `http-${response.status}`;
+        failure.status = response.status;
+        throw failure;
+      }
+      return data;
+    }
+
+    function blockLabel(block) {
+      if (block.kind === 'cell') {
+        return translate('label.cell', {
+          table: block.table + 1,
+          row: block.row + 1,
+          column: block.column + 1,
+        });
+      }
+      return translate('label.paragraph', { n: block.index + 1 });
+    }
+
+    function blockTitle(block) {
+      const label = blockLabel(block);
+      return block.style ? `${label} · ${block.style}` : label;
+    }
+
+    function reasonText(reason) {
+      if (typeof reason !== 'string' || reason === '') return '';
+      const key = `reason.${reason}`;
+      const text = translate(key);
+      return text === key ? reason : text;
+    }
+
+    const styles = {
+      root: {
+        display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0,
+        fontSize: 13, color: 'inherit',
+      },
+      toolbar: {
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+        padding: '8px 10px', borderBottom: '1px solid rgba(127,127,127,0.25)', flex: '0 0 auto',
+      },
+      meta: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 },
+      path: { fontSize: 12, opacity: 0.75, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      dirty: { fontSize: 11, color: '#c98a00' },
+      clean: { fontSize: 11, opacity: 0.55 },
+      actions: { display: 'flex', gap: 6, flex: '0 0 auto' },
+      button: {
+        background: 'transparent', color: 'inherit', border: '1px solid rgba(127,127,127,0.35)',
+        borderRadius: 6, padding: '3px 10px', fontSize: 12, cursor: 'pointer',
+      },
+      primary: {
+        background: 'transparent', color: 'inherit', border: '1px solid currentColor',
+        borderRadius: 6, padding: '3px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
+      },
+      error: { padding: '6px 10px', fontSize: 12, color: '#c0392b', background: 'rgba(192,57,43,0.08)', flex: '0 0 auto' },
+      notice: { padding: '6px 10px', fontSize: 12, background: 'rgba(127,127,127,0.12)', flex: '0 0 auto' },
+      loading: { padding: 14, opacity: 0.7 },
+      list: {
+        flex: '1 1 auto', minHeight: 0, overflow: 'auto', padding: '8px 10px',
+        display: 'flex', flexDirection: 'column', gap: 10,
+      },
+      row: { display: 'flex', flexDirection: 'column', gap: 3 },
+      rowLabel: { fontSize: 11, opacity: 0.5 },
+      rowLabelChanged: { fontSize: 11, color: '#c98a00' },
+      input: {
+        width: '100%', boxSizing: 'border-box', resize: 'vertical', font: 'inherit', fontSize: 13,
+        lineHeight: 1.5, padding: '6px 8px', borderRadius: 6, color: 'inherit',
+        border: '1px solid rgba(127,127,127,0.3)', background: 'transparent',
+      },
+      inputDirty: { borderColor: 'rgba(201,138,0,0.8)', background: 'rgba(201,138,0,0.08)' },
+      locked: {
+        display: 'flex', flexDirection: 'column', gap: 2, opacity: 0.55,
+        borderLeft: '2px solid rgba(127,127,127,0.35)', paddingLeft: 8,
+      },
+      lockedLabel: { fontSize: 11 },
+      lockedText: { whiteSpace: 'pre-wrap', fontSize: 13, lineHeight: 1.5 },
+      footer: { padding: '6px 10px', fontSize: 11, opacity: 0.55, borderTop: '1px solid rgba(127,127,127,0.2)', flex: '0 0 auto' },
+      diff: { padding: '6px 10px', borderTop: '1px solid rgba(127,127,127,0.2)', flex: '0 0 auto', maxHeight: 180, overflow: 'auto' },
+      diffTitle: { fontSize: 11, opacity: 0.6, marginBottom: 4 },
+      diffRow: { fontSize: 12, marginBottom: 4 },
+      diffLabel: { fontSize: 11, opacity: 0.5 },
+      diffBefore: { color: '#c0392b', textDecoration: 'line-through' },
+      diffAfter: { color: '#1e8449' },
+    };
+
+    function EditorBody(props) {
+      useLocaleRevision();
+      const content = props && props.content;
+      const target = useMemo(() => parseAddress(props && props.resourceAddress), [props && props.resourceAddress]);
+      const revision = content && content.kind === 'renderer' ? content.revision : 0;
+      const key = target ? `${target.sessionId}\u0000${target.path}` : '';
+
+      const [doc, setDoc] = useState(null);
+      const [edits, setEdits] = useState({});
+      const [error, setError] = useState(null);
+      const [notice, setNotice] = useState(null);
+      const [busy, setBusy] = useState(false);
+      const [lastDiff, setLastDiff] = useState(null);
+
+      const contentRef = useRef(content);
+      contentRef.current = content;
+      const targetRef = useRef(target);
+      targetRef.current = target;
+      const currentKeyRef = useRef(key);
+      currentKeyRef.current = key;
+      const loadedKeyRef = useRef('');
+      const reported = useRef({ revision: -1, ended: false });
+
+      const load = useCallback(async () => {
+        const current = targetRef.current;
+        const owner = contentRef.current;
+        if (!current) {
+          setError(new Error(translate('error.address')));
+          return;
+        }
+        setBusy(true);
+        setError(null);
+        try {
+          const result = await callApi('read', { sessionId: current.sessionId, path: current.path });
+          setDoc({ version: result.version, blocks: result.blocks, stats: result.stats });
+          if (loadedKeyRef.current !== currentKeyRef.current) {
+            loadedKeyRef.current = currentKeyRef.current;
+            setEdits({});
+            setLastDiff(null);
+            setNotice(null);
+          }
+          if (owner && owner.kind === 'renderer' && reported.current.revision !== owner.revision) {
+            reported.current = { revision: owner.revision, ended: true };
+            owner.loaded(result.version);
+          }
+        } catch (failure) {
+          setError(failure);
+          if (owner && owner.kind === 'renderer' && reported.current.revision !== owner.revision) {
+            reported.current = { revision: owner.revision, ended: true };
+            owner.failed();
+          }
+        } finally {
+          setBusy(false);
+        }
+      }, []);
+
+      useEffect(() => {
+        let cancelled = false;
+        void (async () => {
+          if (cancelled) return;
+          await load();
+        })();
+        return () => { cancelled = true; };
+        // key + revision identify a fresh document read
+      }, [key, revision, load]);
+
+      const dirty = useMemo(() => {
+        if (!doc) return [];
+        const list = [];
+        for (const block of doc.blocks) {
+          if (!block.editable) continue;
+          const value = Object.prototype.hasOwnProperty.call(edits, block.id) ? edits[block.id] : block.text;
+          if (value !== block.text) list.push({ id: block.id, text: value });
+        }
+        return list;
+      }, [doc, edits]);
+
+      const save = useCallback(async () => {
+        if (!doc || dirty.length === 0) return;
+        const current = targetRef.current;
+        if (!current) return;
+        setBusy(true);
+        setError(null);
+        setNotice(null);
+        try {
+          const result = await callApi('save', {
+            sessionId: current.sessionId,
+            path: current.path,
+            expectedVersion: doc.version,
+            edits: dirty.map(item => ({ id: item.id, text: item.text })),
+          });
+          const next = new Map(dirty.map(item => [item.id, item.text]));
+          setDoc(previous => previous === null ? previous : {
+            version: result.version,
+            stats: previous.stats,
+            blocks: previous.blocks.map(block => (next.has(block.id) ? { ...block, text: next.get(block.id) } : block)),
+          });
+          setEdits({});
+          setLastDiff(Array.isArray(result.changed) ? result.changed : []);
+          setNotice(translate('status.saved', { count: result.applied.length }));
+        } catch (failure) {
+          setError(failure);
+        } finally {
+          setBusy(false);
+        }
+      }, [doc, dirty]);
+
+      const labelById = useMemo(() => {
+        const map = new Map();
+        if (doc) for (const block of doc.blocks) map.set(block.id, blockTitle(block));
+        return map;
+      }, [doc]);
+
+      const blockNodes = [];
+      if (doc) {
+        for (const block of doc.blocks) {
+          if (!block.editable) {
+            blockNodes.push(h('div', { key: block.id, style: styles.locked },
+              h('div', { style: styles.lockedLabel },
+                `${blockTitle(block)}${block.reason ? ` · ${reasonText(block.reason)}` : ''}`),
+              h('div', { style: styles.lockedText },
+                block.text === '' ? translate('empty.text') : block.text)));
+            continue;
+          }
+          const value = Object.prototype.hasOwnProperty.call(edits, block.id) ? edits[block.id] : block.text;
+          const changed = value !== block.text;
+          blockNodes.push(h('div', { key: block.id, style: styles.row },
+            h('div', { style: changed ? styles.rowLabelChanged : styles.rowLabel }, blockTitle(block)),
+            h('textarea', {
+              value,
+              rows: Math.min(8, Math.max(1, Math.ceil(value.length / 42))),
+              style: changed ? { ...styles.input, ...styles.inputDirty } : styles.input,
+              spellCheck: false,
+              onChange: event => {
+                const text = event.target.value;
+                setEdits(previous => ({ ...previous, [block.id]: text }));
+                setNotice(null);
+              },
+            })));
+        }
+      }
+
+      const diffNodes = (lastDiff || []).map(item => h('div', { key: item.id, style: styles.diffRow },
+        h('div', { style: styles.diffLabel }, labelById.get(item.id) || item.id),
+        h('div', { style: styles.diffBefore }, item.before === '' ? translate('empty.text') : item.before),
+        h('div', { style: styles.diffAfter }, item.after === '' ? translate('empty.text') : item.after)));
+
+      const conflictHint = error && error.code === 'conflict' ? translate('error.conflictHint') : '';
+
+      return h('div', { style: styles.root },
+        h('div', { style: styles.toolbar },
+          h('div', { style: styles.meta },
+            h('div', { style: styles.path }, target ? target.path : translate('error.unknown')),
+            h('div', { style: dirty.length > 0 ? styles.dirty : styles.clean },
+              dirty.length > 0
+                ? translate('status.unsaved', { count: dirty.length })
+                : (doc ? translate('status.noChanges') : translate('status.reading')))),
+          h('div', { style: styles.actions },
+            h('button', { type: 'button', style: styles.button, disabled: busy, onClick: () => { void load(); } },
+              translate('action.refresh')),
+            h('button', { type: 'button', style: styles.primary, disabled: busy || dirty.length === 0, onClick: () => { void save(); } },
+              translate('action.save')))),
+        error ? h('div', { style: styles.error }, `${error.message}${conflictHint}`) : null,
+        notice ? h('div', { style: styles.notice }, notice) : null,
+        busy && !doc ? h('div', { style: styles.loading }, translate('status.loading')) : null,
+        doc ? h('div', { style: styles.list }, blockNodes) : null,
+        lastDiff && lastDiff.length > 0 ? h('div', { style: styles.diff },
+          h('div', { style: styles.diffTitle }, translate('diff.title')),
+          diffNodes) : null,
+        doc ? h('div', { style: styles.footer },
+          translate('footer.editable', { editable: doc.stats.editable, total: doc.stats.total })) : null);
+    }
+
+    return {
+      inject: ['slots', 'documentPreviews', 'locale'],
+      apply(ctx) {
+        ctx.effect(() => ctx.locale.register(NS, { zh: ZH, en: EN }), 'docx-limited-editor: dictionaries');
+        locale = {
+          t: ctx.locale.bind(NS),
+          subscribe: callback => ctx.locale.subscribe(callback),
+          getSnapshot: () => ctx.locale.getSnapshot(),
+        };
+        ctx.effect(() => ctx.documentPreviews.register({
+          id: RENDERER_ID,
+          extensions: ['docx'],
+          binaryExtensions: ['docx'],
+          priority: 'extension',
+          title: () => translate('renderer.title'),
+          loading: 'renderer',
+        }), 'docx-limited-editor: renderer');
+        ctx.effect(() => ctx.slots.register({
+          name: 'sidebar.right.tab.document',
+          key: RENDERER_ID,
+        }, EditorBody), 'docx-limited-editor: body');
+      },
+    };
+  },
+});

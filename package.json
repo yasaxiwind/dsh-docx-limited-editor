@@ -1,0 +1,46 @@
+{
+  "name": "dsh-docx-limited-editor",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "description": "Restricted DOCX text editor for the DSH right sidebar: edit paragraph and table-cell text, refuse structural changes, save with a diff and an atomic write.",
+  "license": "MIT",
+  "author": "dsh-docx-limited-editor contributors",
+  "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "docx", "editor", "sidebar"],
+  "engines": { "dsh": ">=0.2.2-rc.5" },
+  "publishConfig": { "access": "public" },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "lib/docx_blocks.py",
+    "locale/*.json",
+    "docs",
+    "market",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "SECURITY.md"
+  ],
+  "scripts": {
+    "test": "node scripts/run-tests.mjs",
+    "verify:package": "node scripts/verify-package.mjs",
+    "market:build": "node scripts/build-market.mjs",
+    "release:check": "npm run test && npm run verify:package"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-sidebar-documentpreview"]
+    }
+  }
+}
