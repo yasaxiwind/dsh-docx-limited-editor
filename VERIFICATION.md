@@ -92,6 +92,20 @@ is the same 14 files.
   0.1.0 apart from `package.json`, `market/index.json`, `CHANGELOG.md` and this
   record.
 
+## Marketplace entry
+
+- Conditions re-checked on 2026-11-30: repository 29.6 h old, topics include
+  `dsh-plugin`, npm `latest` is `0.1.1` and its `repository.url` points at the
+  repository; no existing entry in the catalog.
+- Pull request:
+  https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/20129 — one
+  added file `data/plugins/yasaxiwind__dsh-docx-limited-editor.yml` (+6 lines),
+  no generated README or other entry touched.
+- The PR's `check` / `Submission gate` workflow was queued at submission time;
+  the catalog build can take tens of minutes, and dshmarket may lag 1–2 days
+  after merge. Version refreshes come from the nightly npm probe, so no
+  follow-up PR is needed.
+
 ## Pending
 
 - GitHub repository (`dsh-plugin` topic), tag `v0.1.0`, Release with the registry
