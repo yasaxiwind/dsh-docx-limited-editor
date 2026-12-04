@@ -4,6 +4,7 @@ import json
 import os
 import stat
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -12,14 +13,20 @@ from docx.shared import Pt
 
 from conftest import (
     PLUGIN_ROOT,
+    add_bookmark_end,
+    add_bookmark_start,
+    add_comment_reference,
     add_content_control,
     add_footnote_reference,
     add_hyperlink,
+    add_run_child,
     add_run_fonts,
     add_run_language,
+    add_run_last_rendered_page_break,
     add_run_no_proof,
     add_run_superscript,
     add_simple_field,
+    add_smart_tag,
     add_tracked_formatting,
     add_tracked_insert,
     block_by_id,
@@ -40,7 +47,7 @@ def test_reason_codes_are_stable_constants():
     assert docx_blocks.REASON_DRAWING == 'drawing'
     assert docx_blocks.REASON_CONTENT_CONTROL == 'content-control'
     assert docx_blocks.REASON_HYPERLINK == 'hyperlink'
-    assert docx_blocks.REASON_MIXED_FORMATTING == 'mixed-formatting'
+    assert docx_blocks.REASON_INLINE_MARK == 'inline-mark'
     assert docx_blocks.REASON_LINE_BREAK == 'line-break'
     assert docx_blocks.REASON_EMPTY_PARAGRAPH == 'empty-paragraph'
     assert docx_blocks.REASON_MERGED_CELL == 'merged-cell'
@@ -165,6 +172,146 @@ def test_read_reports_line_break_as_locked(tmp_path):
 
     _, payload = run_cli('read', path)
     assert block_by_id(payload, 'p:0')['reason'] == 'line-break'
+
+
+def test_read_refuses_inline_comment_reference(tmp_path):
+    path = tmp_path / 'comment.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph('Review this text')
+    add_comment_reference(paragraph)
+    doc.save(str(path))
+
+    _, payload = run_cli('read', path)
+    block = block_by_id(payload, 'p:0')
+    assert block['editable'] is False
+    assert block['reason'] == 'inline-mark'
+
+
+def test_read_refuses_mid_paragraph_bookmark(tmp_path):
+    path = tmp_path / 'bookmark.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph()
+    paragraph.add_run('Hello ')
+    add_bookmark_start(paragraph)
+    paragraph.add_run('World')
+    add_bookmark_end(paragraph)
+    doc.save(str(path))
+
+    _, payload = run_cli('read', path)
+    assert block_by_id(payload, 'p:0')['reason'] == 'inline-mark'
+
+
+def test_read_keeps_bookmark_that_encloses_the_paragraph(tmp_path):
+    path = tmp_path / 'bookmark-whole.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph()
+    add_bookmark_start(paragraph)
+    paragraph.add_run('Hello')
+    add_bookmark_end(paragraph)
+    doc.save(str(path))
+
+    _, payload = run_cli('read', path)
+    assert block_by_id(payload, 'p:0')['editable'] is True
+
+    code, result = save_edits(path, [{'id': 'p:0', 'text': 'Hello world'}])
+    assert code == 0 and result['ok'] is True
+
+    with zipfile.ZipFile(str(path)) as archive:
+        body = archive.read('word/document.xml').decode('utf-8')
+    start = body.index('<w:bookmarkStart')
+    text = body.index('Hello world')
+    end = body.index('<w:bookmarkEnd')
+    assert start < text < end
+
+
+def test_read_refuses_smart_tag(tmp_path):
+    path = tmp_path / 'smart-tag.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph('before ')
+    add_smart_tag(paragraph)
+    paragraph.add_run(' after')
+    doc.save(str(path))
+
+    _, payload = run_cli('read', path)
+    block = block_by_id(payload, 'p:0')
+    assert block['editable'] is False
+    assert block['reason'] == 'inline-mark'
+    assert block['text'] == 'before  after'
+
+
+@pytest.mark.parametrize(('tag', 'attributes'), [
+    ('w:sym', {'w:font': 'Wingdings', 'w:char': 'F0E0'}),
+    ('w:noBreakHyphen', {}),
+    ('w:softHyphen', {}),
+    ('w:cr', {}),
+    ('w:annotationRef', {}),
+])
+def test_read_refuses_inline_marks_in_runs(tmp_path, tag, attributes):
+    path = tmp_path / 'inline-mark.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph('alpha ')
+    add_run_child(paragraph, tag, attributes)
+    paragraph.add_run(' omega')
+    doc.save(str(path))
+
+    _, payload = run_cli('read', path)
+    block = block_by_id(payload, 'p:0')
+    assert block['editable'] is False
+    assert block['reason'] == 'inline-mark'
+
+
+def test_read_renders_no_break_hyphen_in_the_displayed_text(tmp_path):
+    path = tmp_path / 'hyphen.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph('co')
+    add_run_child(paragraph, 'w:noBreakHyphen')
+    paragraph.add_run('operative research')
+    doc.save(str(path))
+
+    _, payload = run_cli('read', path)
+    block = block_by_id(payload, 'p:0')
+    assert block['text'] == 'co\u2011operative research'
+    assert block['reason'] == 'inline-mark'
+
+
+def test_read_refuses_a_lone_field_character(tmp_path):
+    path = tmp_path / 'field-char.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph('Total: 42')
+    add_run_child(paragraph, 'w:fldChar', {'w:fldCharType': 'begin'})
+    doc.save(str(path))
+
+    _, payload = run_cli('read', path)
+    assert block_by_id(payload, 'p:0')['reason'] == 'field'
+
+
+def test_read_allows_the_last_rendered_page_break_hint(tmp_path):
+    path = tmp_path / 'page-break-hint.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph()
+    add_run_last_rendered_page_break(paragraph, 'paginated')
+    doc.save(str(path))
+
+    _, payload = run_cli('read', path)
+    assert block_by_id(payload, 'p:0')['editable'] is True
+
+    code, result = save_edits(path, [{'id': 'p:0', 'text': 'paginated text'}])
+    assert code == 0 and result['ok'] is True
+
+
+def test_save_rejects_line_breaks_and_tabs(tmp_path):
+    path = tmp_path / 'control.docx'
+    doc = Document()
+    doc.add_paragraph('line one line two')
+    doc.save(str(path))
+    before = path.read_bytes()
+
+    for text in ('line one\nline two', 'line one\tline two', 'line one\rline two'):
+        code, result = save_edits(path, [{'id': 'p:0', 'text': text}])
+        assert code == 4
+        assert result['ok'] is False
+        assert result['error']['code'] == 'control-character'
+        assert path.read_bytes() == before
 
 
 def test_read_handles_empty_document(empty_doc):

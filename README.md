@@ -13,11 +13,13 @@ English | [中文](#中文)
   stock read-only Office preview for layout review.
 - Opens files outside the Session workspace too: when the preview addresses a
   document by its absolute path, the panel marks it **Outside workspace** and
-  edits it in place. The editor never creates, moves or deletes a file.
+  edits it in place. The editor never creates, moves or deletes any other file;
+  **Save as** writes the copy you choose and leaves the original untouched.
 - Lists body paragraphs and table cells (including their Word style name) as
   editable blocks.
 - Refuses, with a stated reason, every block whose text cannot be replaced
   safely: tracked changes, fields, images/objects, content controls, hyperlinks,
+  inline comment anchors, bookmarks, special symbols or other inline marks,
   line breaks or tabs, empty paragraphs, footnote/endnote references and
   vertically merged continuation cells.
 - Rewrites text with a character diff so every run keeps its own formatting.
@@ -55,7 +57,7 @@ English | [中文](#中文)
 
 ## Requirements
 
-- DSH `>= 0.2.2-rc.2` with the Web GUI.
+- DSH `>= 0.2.2-rc.5` with the Web GUI.
 - A Python interpreter with `python-docx`. Resolution order:
   `DSH_DOCX_EDITOR_PYTHON` → `$DSH_HOME/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe`
   → `python` on `PATH`. Missing interpreter or missing `python-docx` is reported
@@ -72,7 +74,7 @@ dsh plugin --profile <profile> add dsh-docx-limited-editor
 From a packed tarball:
 
 ```sh
-dsh plugin --profile <profile> add ./dsh-docx-limited-editor-0.1.0.tgz
+dsh plugin --profile <profile> add ./dsh-docx-limited-editor-<version>.tgz
 ```
 
 From a local checkout, install the directory through **Plugins → Add plugin**
@@ -115,8 +117,10 @@ development virtualenv are excluded.
 在 DSH 右侧边栏直接修改 `.docx` 的段落与表格文字：
 
 - 预览下拉里选 **DOCX 受限编辑**（默认），对照版面可切回官方只读 Office 预览；
-- 只改纯文本；含修订、域、图片、内容控件、超链接、段内混合格式、换行/制表符、
-  空段落、纵向合并单元格的块一律只读并说明原因；
+- 只改纯文本；含修订、域、图片、内容控件、超链接、行内标记（批注锚点、书签、
+  特殊符号等）、换行/制表符、空段落、纵向合并单元格的块一律只读并说明原因；
+- 保存时拒绝含换行、制表符或控制字符的文本（HTTP 422），避免把裸控制字符写进
+  `w:t`；
 - 保存带内容哈希版本守卫（磁盘被外部改动则报冲突）、原子写回（同目录临时文件 +
   替换），文件被 Word/WPS 占用时明确报错；
 - 保存后在底部列出本次逐块前后对照；

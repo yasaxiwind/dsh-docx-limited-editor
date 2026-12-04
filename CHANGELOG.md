@@ -2,6 +2,27 @@
 
 All notable changes to this project are recorded here. Versions follow semver.
 
+## Unreleased
+
+### Fixed
+
+- Paragraphs whose runs carry inline comment anchors, mid-paragraph bookmarks,
+  smart tags, symbols, no-break/soft hyphens, carriage returns, field characters
+  or unknown inline marks are now read-only with a stated reason instead of
+  being silently dropped on save. A bookmark that encloses the whole paragraph
+  (the usual TOC heading case) stays editable.
+- Edits containing line breaks, tabs or control characters are rejected with
+  `control-character` (HTTP 422) instead of being written into `w:t`.
+- A Python interpreter that exits before reading stdin can no longer crash the
+  Host through an unhandled `stdin` EPIPE; the request reports the interpreter
+  failure instead.
+
+### Changed
+
+- Documentation: the DSH requirement, tarball example, refusal list and the
+  "never creates or deletes files" wording now match the 0.2.x behaviour, and
+  the unused `mixed-formatting` reason is gone.
+
 ## 0.2.0 — 2026-12-04
 
 ### Added

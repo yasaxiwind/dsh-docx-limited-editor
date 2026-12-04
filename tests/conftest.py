@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 from docx import Document
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls, qn
 from docx.shared import Pt
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
@@ -167,6 +167,62 @@ def add_footnote_reference(paragraph):
     reference.set(qn('w:id'), '1')
     run.append(reference)
     paragraph._p.append(run)
+
+
+def add_run_child(paragraph, tag, attributes=None):
+    """Append a run whose only children are `w:rPr`-free special elements."""
+    run = OxmlElement('w:r')
+    child = OxmlElement(tag)
+    for name, value in (attributes or {}).items():
+        child.set(qn(name), value)
+    run.append(child)
+    paragraph._p.append(run)
+    return run
+
+
+def add_comment_reference(paragraph, with_style=True):
+    """Append a comment anchor run, as Word writes it (rStyle CommentReference)."""
+    run = OxmlElement('w:r')
+    if with_style:
+        rpr = OxmlElement('w:rPr')
+        style = OxmlElement('w:rStyle')
+        style.set(qn('w:val'), 'CommentReference')
+        rpr.append(style)
+        run.append(rpr)
+    reference = OxmlElement('w:commentReference')
+    reference.set(qn('w:id'), '0')
+    run.append(reference)
+    paragraph._p.append(run)
+    return run
+
+
+def add_bookmark_start(paragraph, bookmark_id='1', name='MyBookmark'):
+    node = OxmlElement('w:bookmarkStart')
+    node.set(qn('w:id'), bookmark_id)
+    node.set(qn('w:name'), name)
+    paragraph._p.append(node)
+    return node
+
+
+def add_bookmark_end(paragraph, bookmark_id='1'):
+    node = OxmlElement('w:bookmarkEnd')
+    node.set(qn('w:id'), bookmark_id)
+    paragraph._p.append(node)
+    return node
+
+
+def add_smart_tag(paragraph, text='Shanghai'):
+    """Append a legacy smart tag: its runs are not direct children of the paragraph."""
+    paragraph._p.append(parse_xml(
+        f'<w:smartTag {nsdecls("w")} w:element="place"><w:r><w:t>{text}</w:t></w:r></w:smartTag>'
+    ))
+
+
+def add_run_last_rendered_page_break(paragraph, text='paginated'):
+    """Append a run carrying Word's pagination hint next to its text."""
+    run = paragraph.add_run(text)
+    run._r.append(OxmlElement('w:lastRenderedPageBreak'))
+    return run
 
 
 @pytest.fixture

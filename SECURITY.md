@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes target the latest 0.1.x release.
+Security fixes target the latest 0.2.x release.
 
 ## Reporting a vulnerability
 
@@ -23,7 +23,8 @@ you observed. Acknowledgement is attempted within a few days.
   rejected with `403`. Absolute paths are edited as given, which is how the
   Sidebar opens a document outside the workspace; the action still requires an
   authenticated browser session and accepts only an existing regular `.docx`.
-  The editor never creates, moves or deletes a file.
+  The editor never creates, moves or deletes any other file; **Save as**
+  writes the copy the user chooses and leaves the original untouched.
 - Request bodies are capped at 4 MiB, documents at 128 MiB, one save at 5000
   edits, and one document read at 5000 blocks.
 - `lib/docx_blocks.py` runs with the privileges of the DSH Host user. It only

@@ -11,9 +11,10 @@ save  <path>
     print {"ok": true, "applied": [...], "changed": [...]}.
 
 The only mutation this script performs is replacing the text of a paragraph
-that also passed the read rules: one run keeps its formatting, the other runs
-of that paragraph are removed. Paragraph styles, numbering, images, headers,
-footers, footnotes and tracked changes are never rewritten.
+that also passed the read rules: the text is rebuilt run by run, keeping each
+run's formatting, while paragraph styles, numbering, images, headers, footers,
+footnotes, tracked changes, inline comment anchors, bookmarks, symbols and field
+characters are never rewritten (such paragraphs are read-only).
 
 Block reasons are stable machine codes (see REASON_* constants); the browser
 half maps them to localized text, so this module carries no display copy.
@@ -39,20 +40,28 @@ REASON_FIELD = 'field'
 REASON_DRAWING = 'drawing'
 REASON_CONTENT_CONTROL = 'content-control'
 REASON_HYPERLINK = 'hyperlink'
-REASON_MIXED_FORMATTING = 'mixed-formatting'
+REASON_INLINE_MARK = 'inline-mark'
 REASON_LINE_BREAK = 'line-break'
 REASON_EMPTY_PARAGRAPH = 'empty-paragraph'
 REASON_MERGED_CELL = 'merged-cell'
 REASON_NOTE_REFERENCE = 'note-reference'
 
+# A run child that carries no text and can be dropped when its run is rebuilt.
+SAFE_RUN_CHILDREN = frozenset((qn('w:rPr'), qn('w:t'), qn('w:lastRenderedPageBreak')))
+# Run children that carry text or structure; a paragraph with one is refused.
+LINE_BREAK_RUN_CHILDREN = frozenset((qn('w:br'), qn('w:tab')))
+FIELD_RUN_CHILDREN = frozenset((qn('w:fldChar'), qn('w:instrText')))
+
 # XPath groups, checked in order; the first match names the reason.
 REFUSE_XPATH = (
     (('.//w:ins', './/w:del', './/w:moveFrom', './/w:moveTo', './/w:rPrChange'), REASON_TRACKED_CHANGES),
-    (('.//w:fldSimple', './/w:instrText'), REASON_FIELD),
+    (('.//w:fldSimple', './/w:instrText', './/w:fldChar'), REASON_FIELD),
     (('.//w:footnoteReference', './/w:endnoteReference'), REASON_NOTE_REFERENCE),
     (('.//w:drawing', './/w:pict', './/w:object'), REASON_DRAWING),
     (('.//w:sdt',), REASON_CONTENT_CONTROL),
     (('.//w:hyperlink',), REASON_HYPERLINK),
+    (('.//w:commentReference', './/w:commentRangeStart', './/w:commentRangeEnd', './/w:smartTag'),
+     REASON_INLINE_MARK),
 )
 
 
@@ -73,7 +82,62 @@ def direct_runs(paragraph_el):
 
 
 def run_text(run):
-    return ''.join(node.text or '' for node in run.xpath('./w:t'))
+    """Visible text of one run, including its text-bearing special elements."""
+    parts = []
+    for child in run:
+        if child.tag == qn('w:t'):
+            parts.append(child.text or '')
+        elif child.tag == qn('w:noBreakHyphen'):
+            parts.append('\u2011')
+        elif child.tag == qn('w:softHyphen'):
+            parts.append('\u00ad')
+        elif child.tag in (qn('w:cr'), qn('w:br')):
+            parts.append('\n')
+        elif child.tag == qn('w:tab'):
+            parts.append('\t')
+    return ''.join(parts)
+
+
+def run_refusal(run):
+    """Why rebuilding this run would lose content, or None when it is safe.
+
+    Only `w:rPr`, `w:t` and the rendering hint `w:lastRenderedPageBreak` may be
+    dropped by the rebuild. Everything else is refused: line breaks and tabs
+    keep their own reason, field characters stay `field`, and any other child
+    (comment anchors, symbols, hyphens, carriage returns, unknown marks) is an
+    inline mark that would be silently lost.
+    """
+    for child in run:
+        tag = child.tag
+        if tag in SAFE_RUN_CHILDREN:
+            continue
+        if tag in LINE_BREAK_RUN_CHILDREN:
+            return REASON_LINE_BREAK
+        if tag in FIELD_RUN_CHILDREN:
+            return REASON_FIELD
+        return REASON_INLINE_MARK
+    return None
+
+
+def bookmark_refusal(paragraph_el, runs):
+    """Whether a bookmark interleaves the runs and would be left dangling.
+
+    A bookmark that starts before the first run and ends after the last run
+    still encloses every rebuilt run, so TOC headings and other whole-paragraph
+    bookmarks stay editable. Any bookmark whose start is inside the run span or
+    whose end is inside it would shrink to an empty or partial range.
+    """
+    children = list(paragraph_el)
+    positions = [index for index, child in enumerate(children) if child.tag == qn('w:r')]
+    if not positions:
+        return False
+    first, last = positions[0], positions[-1]
+    for index, child in enumerate(children):
+        if child.tag == qn('w:bookmarkStart') and index > first:
+            return True
+        if child.tag == qn('w:bookmarkEnd') and index < last:
+            return True
+    return False
 
 
 def vertical_align(run):
@@ -118,9 +182,12 @@ def refusal_reason(paragraph_el):
     runs = direct_runs(paragraph_el)
     if not runs:
         return REASON_EMPTY_PARAGRAPH
+    if bookmark_refusal(paragraph_el, runs):
+        return REASON_INLINE_MARK
     for run in runs:
-        if run.xpath('.//w:br') or run.xpath('.//w:tab'):
-            return REASON_LINE_BREAK
+        reason = run_refusal(run)
+        if reason is not None:
+            return reason
     if ''.join(run_text(run) for run in runs).strip() == '':
         return REASON_EMPTY_PARAGRAPH
     return None
@@ -309,6 +376,11 @@ def _apply_edits(doc, edits):
         text = edit.get('text')
         if not isinstance(block_id, str) or not isinstance(text, str):
             continue
+        if any(ord(character) < 32 or ord(character) == 127 for character in text):
+            return None, None, (
+                'control-character',
+                'edits cannot contain line breaks, tabs or control characters',
+            ), 4
         if block_id not in index:
             return None, None, ('stale-block', 'block %s is no longer in this document' % block_id), 3
         entry = index[block_id]

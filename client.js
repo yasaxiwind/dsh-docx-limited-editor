@@ -51,6 +51,7 @@ window.__ModuleLoader__.load({
       'error.address': '无法解析这个文件的地址',
       'error.conflictHint': '（点击“刷新”载入磁盘上的版本）',
       'error.refused': '这次修改无法安全写回，请保留原有标记或先在 Word 中修改。',
+      'error.control-character': '文字里不能包含换行、制表符或控制字符，请去掉后再保存。',
       'error.http': '请求失败（HTTP {status}）',
       'error.unknown': '未知文件',
       'reason.tracked-changes': '含修订标记',
@@ -58,7 +59,7 @@ window.__ModuleLoader__.load({
       'reason.drawing': '含图片或对象',
       'reason.content-control': '含内容控件',
       'reason.hyperlink': '含超链接',
-      'reason.mixed-formatting': '段内混合格式',
+      'reason.inline-mark': '含批注锚点、书签或特殊符号等行内标记',
       'reason.line-break': '含换行或制表符',
       'reason.empty-paragraph': '空段落',
       'reason.merged-cell': '合并单元格',
@@ -95,6 +96,7 @@ window.__ModuleLoader__.load({
       'error.address': 'Cannot resolve this file address',
       'error.conflictHint': ' (choose Refresh to load the version on disk)',
       'error.refused': 'This edit cannot be written back safely; keep the original marks or change it in Word.',
+      'error.control-character': 'Text cannot contain line breaks, tabs or control characters; remove them before saving.',
       'error.http': 'Request failed (HTTP {status})',
       'error.unknown': 'Unknown file',
       'reason.tracked-changes': 'contains tracked changes',
@@ -102,7 +104,7 @@ window.__ModuleLoader__.load({
       'reason.drawing': 'contains an image or object',
       'reason.content-control': 'contains a content control',
       'reason.hyperlink': 'contains a hyperlink',
-      'reason.mixed-formatting': 'mixed formatting inside the paragraph',
+      'reason.inline-mark': 'contains an inline comment anchor, bookmark or special symbol',
       'reason.line-break': 'contains a line break or tab',
       'reason.empty-paragraph': 'empty paragraph',
       'reason.merged-cell': 'merged table cell',
@@ -480,8 +482,14 @@ window.__ModuleLoader__.load({
               rows: Math.min(8, Math.max(1, Math.ceil(value.length / 42))),
               style: changed ? { ...styles.input, ...styles.inputDirty } : styles.input,
               spellCheck: false,
+              'aria-label': blockTitle(block),
+              onKeyDown: event => {
+                // A paragraph is one line of text; a newline would be rejected
+                // by the Host, so keep it out of the textarea in the first place.
+                if (event.key === 'Enter') event.preventDefault();
+              },
               onChange: event => {
-                const text = event.target.value;
+                const text = event.target.value.replace(/[\u0000-\u001f\u007f]/gu, ' ');
                 setEdits(previous => ({ ...previous, [block.id]: text }));
                 setNotice(null);
               },

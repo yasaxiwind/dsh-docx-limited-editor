@@ -6,9 +6,10 @@
  *   POST /docx-edit/api/save  { sessionId, path, expectedVersion, edits }
  *
  * Both actions are admitted by the Host's own Connection service (Host/Origin
- * fence + browser session cookie), and both resolve the path inside the
- * Session workspace only. Text mutation is delegated to python-docx; this
- * module owns version guards, atomicity hints, and the wire contract.
+ * fence + browser session cookie). A relative path resolves inside the Session
+ * workspace only; an absolute path is the document the Sidebar opened outside
+ * it. Text mutation is delegated to python-docx; this module owns version
+ * guards, atomicity hints, and the wire contract.
  */
 
 import { spawn } from 'node:child_process';
@@ -120,7 +121,7 @@ function resolvePython() {
  * @param {string} filePath - absolute document path
  * @param {string} [stdinText] - JSON payload for save
  */
-function runPython(command, filePath, stdinText) {
+export function runPython(command, filePath, stdinText) {
   return new Promise((resolve, reject) => {
     const child = spawn(resolvePython(), [PYTHON_SCRIPT, command, filePath], {
       windowsHide: true,
@@ -180,13 +181,23 @@ function runPython(command, filePath, stdinText) {
         return;
       }
       const status = error.code === 'refused' ? 422
-        : error.code === 'stale-block' ? 409
-          : error.code === 'file-locked' ? 423
-            : error.code === 'not-found' ? 404
-              : 500;
+        : error.code === 'control-character' ? 422
+          : error.code === 'stale-block' ? 409
+            : error.code === 'file-locked' ? 423
+              : error.code === 'not-found' ? 404
+                : 500;
       finish(reject, new RequestError(status, typeof error.code === 'string' ? error.code : 'python-error', message));
     });
-    child.stdin.end(stdinText ?? '', 'utf8');
+    // A child that exits before reading stdin makes the write fail with EPIPE.
+    // Without a listener Node raises it as an uncaught exception and DSH's
+    // fail-loud handler exits the whole Host; `close` already reports the real
+    // failure, so the write error itself only needs to be absorbed here.
+    child.stdin.on('error', () => {});
+    try {
+      child.stdin.end(stdinText ?? '', 'utf8');
+    } catch {
+      // The stream may already be destroyed; `close` still settles the request.
+    }
   });
 }
 
@@ -211,7 +222,8 @@ async function sessionCwdOf(ctx, sessionId) {
  * refused. An absolute path is taken as given: the Sidebar preview can open a
  * file outside the workspace through a Session-scoped absolute address, and the
  * editor is expected to edit exactly that file. Either way only an existing
- * regular `.docx` passes, and the editor never creates, moves or deletes a file.
+ * regular `.docx` passes, and the editor never creates, moves or deletes any
+ * other file (Save As writes the copy the user chooses).
  * @param {string} cwd - the Session workspace root.
  * @param {string} requested - workspace-relative or absolute path from the client.
  * @returns {string} the absolute path to edit.
