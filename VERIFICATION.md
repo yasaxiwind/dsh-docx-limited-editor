@@ -54,7 +54,19 @@ release.
 | Repository | https://github.com/yasaxiwind/dsh-docx-limited-editor |
 | Release | https://github.com/yasaxiwind/dsh-docx-limited-editor/releases/tag/v0.2.0 |
 | Release gate | `release:check` green before publishing (43 python + 6 node tests, 14 packed files) |
-| GitHub Actions | `CI` and `Release` workflows triggered by tag `v0.2.0` |
+| GitHub Actions | `CI` and `Release` workflows completed `success` for `4b7843b` |
+
+Post-release notes:
+
+- The first Linux CI run (`c437d84`) failed on a Windows-only assertion in
+  `tests/host/resolve-target.test.mjs`: it compared a backslash relative path
+  against `path.resolve` of the raw string. The test now splits the path and
+  asserts the platform-neutral result; CI is green on `4b7843b`.
+- Tag `v0.2.0` was moved from `c437d84` to `4b7843b` after that fix. The
+  registry tarball (`cc2640c4…`) is unchanged because the tests are not packed,
+  and the Release asset still matches it byte for byte.
+- CI actions were bumped to `actions/checkout@v5`, `actions/setup-node@v5` and
+  `actions/setup-python@v6` to drop the Node.js 20 deprecation warning.
 
 ## Earlier records
 
