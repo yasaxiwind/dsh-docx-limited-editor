@@ -323,6 +323,65 @@ def test_save_can_clear_a_table_cell(sample_doc):
     assert doc.tables[0].rows[1].cells[1].text == ''
 
 
+# -------------------------------------------------------------------- save as
+
+def test_save_as_writes_the_edited_copy_and_keeps_the_source(sample_doc, tmp_path):
+    target = tmp_path / 'edited-copy.docx'
+    code, result = run_cli('save-as', sample_doc, json.dumps({
+        'target': str(target),
+        'edits': [{'id': 'p:1', 'text': 'Revenue reached 43 million.'}],
+    }))
+    assert code == 0 and result['ok'] is True
+    assert result['applied'] == ['p:1']
+    assert result['target'] == str(target)
+
+    source = Document(str(sample_doc))
+    assert source.paragraphs[1].text == 'Revenue reached 42 million.'
+    assert target.exists()
+    assert Document(str(target)).paragraphs[1].text == 'Revenue reached 43 million.'
+
+
+def test_save_as_copies_without_edits(sample_doc, tmp_path):
+    target = tmp_path / 'plain-copy.docx'
+    code, result = run_cli('save-as', sample_doc, json.dumps({'target': str(target), 'edits': []}))
+    assert code == 0 and result['applied'] == []
+    assert target.exists()
+    assert Document(str(target)).paragraphs[1].text == 'Revenue reached 42 million.'
+
+
+def test_save_as_refuses_an_existing_target(sample_doc, tmp_path):
+    target = tmp_path / 'exists.docx'
+    target.write_bytes(b'existing')
+    code, result = run_cli('save-as', sample_doc, json.dumps({'target': str(target), 'edits': []}))
+    assert code == 6
+    assert result['error']['code'] == 'target-exists'
+    assert target.read_bytes() == b'existing'
+
+
+def test_save_as_refuses_the_source_path(sample_doc):
+    code, result = run_cli('save-as', sample_doc, json.dumps({'target': str(sample_doc), 'edits': []}))
+    assert code == 2
+    assert result['error']['code'] == 'same-path'
+
+
+def test_save_as_refuses_a_missing_target_directory(sample_doc, tmp_path):
+    target = tmp_path / 'no-such-dir' / 'copy.docx'
+    code, result = run_cli('save-as', sample_doc, json.dumps({'target': str(target), 'edits': []}))
+    assert code == 2
+    assert result['error']['code'] == 'target-missing'
+
+
+def test_save_as_refuses_an_unwritable_edit(sample_doc, tmp_path):
+    target = tmp_path / 'copy.docx'
+    code, result = run_cli('save-as', sample_doc, json.dumps({
+        'target': str(target),
+        'edits': [{'id': 'p:3', 'text': 'still empty'}],
+    }))
+    assert code == 4
+    assert result['error']['code'] == 'refused'
+    assert not target.exists()
+
+
 def test_unknown_command_reports_usage(sample_doc):
     code, result = run_cli('frobnicate', sample_doc)
     assert code == 1

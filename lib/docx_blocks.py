@@ -291,13 +291,12 @@ def error_payload(code, message):
     return {'ok': False, 'error': {'code': code, 'message': message}}
 
 
-def cmd_save(path):
-    payload = json.loads(sys.stdin.buffer.read().decode('utf-8-sig'))
-    edits = payload.get('edits')
-    if not isinstance(edits, list) or not edits:
-        print(json.dumps(error_payload('bad-request', 'no edits')))
-        return 2
-    doc = Document(path)
+def _apply_edits(doc, edits):
+    """Apply the accepted edits to a loaded document.
+
+    Returns (applied, changed, error, exit_code); `error` is (code, message)
+    when one edit cannot be applied.
+    """
     index = {}
     for entry in iter_blocks(doc):
         index[entry['id']] = entry
@@ -311,27 +310,24 @@ def cmd_save(path):
         if not isinstance(block_id, str) or not isinstance(text, str):
             continue
         if block_id not in index:
-            print(json.dumps(error_payload('stale-block', 'block %s is no longer in this document' % block_id)))
-            return 3
+            return None, None, ('stale-block', 'block %s is no longer in this document' % block_id), 3
         entry = index[block_id]
         if entry['reason'] is not None:
-            print(json.dumps(error_payload('refused', 'block %s is read-only: %s' % (block_id, entry['reason']))))
-            return 4
+            return None, None, ('refused', 'block %s is read-only: %s' % (block_id, entry['reason'])), 4
         before = paragraph_text(entry['element'])
         if before == text:
             continue
         try:
             apply_edit(entry['element'], text)
         except Refused as error:
-            print(json.dumps(error_payload(getattr(error, 'code', 'refused'), str(error))))
-            return 4
+            return None, None, (getattr(error, 'code', 'refused'), str(error)), 4
         applied.append(block_id)
         changed.append({'id': block_id, 'before': before, 'after': text})
+    return applied, changed, None, 0
 
-    if not applied:
-        print(json.dumps({'ok': True, 'applied': [], 'changed': []}, ensure_ascii=False))
-        return 0
 
+def _write_atomic(doc, path):
+    """Write the document through a temporary file in the same directory."""
     directory = os.path.dirname(os.path.abspath(path))
     handle, temporary = tempfile.mkstemp(suffix='.docx', prefix='.dsh-docx-', dir=directory)
     os.close(handle)
@@ -343,18 +339,75 @@ def cmd_save(path):
             os.unlink(temporary)
         except OSError:
             pass
-        print(json.dumps(error_payload(
-            'file-locked',
-            'the document is open in another program (Word/WPS) and cannot be replaced',
-        )))
-        return 5
+        raise
     except Exception:
         try:
             os.unlink(temporary)
         except OSError:
             pass
         raise
+
+
+def cmd_save(path):
+    payload = json.loads(sys.stdin.buffer.read().decode('utf-8-sig'))
+    edits = payload.get('edits')
+    if not isinstance(edits, list) or not edits:
+        print(json.dumps(error_payload('bad-request', 'no edits')))
+        return 2
+    doc = Document(path)
+    applied, changed, error, code = _apply_edits(doc, edits)
+    if error is not None:
+        print(json.dumps(error_payload(*error)))
+        return code
+    if not applied:
+        print(json.dumps({'ok': True, 'applied': [], 'changed': []}, ensure_ascii=False))
+        return 0
+    try:
+        _write_atomic(doc, path)
+    except PermissionError:
+        print(json.dumps(error_payload(
+            'file-locked',
+            'the document is open in another program (Word/WPS) and cannot be replaced',
+        )))
+        return 5
     print(json.dumps({'ok': True, 'applied': applied, 'changed': changed}, ensure_ascii=False))
+    return 0
+
+
+def cmd_save_as(source_path):
+    """Write the edited document to a new file, leaving the source untouched."""
+    payload = json.loads(sys.stdin.buffer.read().decode('utf-8-sig'))
+    target = payload.get('target')
+    edits = payload.get('edits')
+    if not isinstance(target, str) or target == '':
+        print(json.dumps(error_payload('bad-request', 'no target path')))
+        return 2
+    if not isinstance(edits, list):
+        print(json.dumps(error_payload('bad-request', 'no edits')))
+        return 2
+    if os.path.normcase(os.path.abspath(target)) == os.path.normcase(os.path.abspath(source_path)):
+        print(json.dumps(error_payload('same-path', 'the save-as target is the source document')))
+        return 2
+    if os.path.exists(target):
+        print(json.dumps(error_payload('target-exists', 'the target file already exists')))
+        return 6
+    if not os.path.isdir(os.path.dirname(os.path.abspath(target))):
+        print(json.dumps(error_payload('target-missing', 'the target directory does not exist')))
+        return 2
+    doc = Document(source_path)
+    applied, changed, error, code = _apply_edits(doc, edits)
+    if error is not None:
+        print(json.dumps(error_payload(*error)))
+        return code
+    try:
+        _write_atomic(doc, target)
+    except PermissionError:
+        print(json.dumps(error_payload(
+            'file-locked',
+            'the target file is open in another program (Word/WPS) and cannot be written',
+        )))
+        return 5
+    print(json.dumps({'ok': True, 'target': target, 'applied': applied, 'changed': changed}, ensure_ascii=False))
     return 0
 
 
@@ -371,6 +424,8 @@ def main(argv):
         return 0
     if command == 'save':
         return cmd_save(path)
+    if command == 'save-as':
+        return cmd_save_as(path)
     print(json.dumps(error_payload('usage', 'unknown command ' + command)))
     return 1
 

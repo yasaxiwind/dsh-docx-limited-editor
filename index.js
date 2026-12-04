@@ -286,6 +286,25 @@ async function handleRead(ctx, body) {
   return { ok: true, version, blocks: result.blocks, stats: result.stats };
 }
 
+/**
+ * Resolve the Save As target: relative paths are taken from the source
+ * directory, absolute paths are used as given. The target must be a `.docx`
+ * different from the source.
+ */
+function resolveCopyPath(source, requested) {
+  const normalized = requested.trim().replace(/\\/g, '/');
+  if (normalized === '') throw new RequestError(400, 'bad-request', '"targetPath" must not be empty');
+  const absolute = path.isAbsolute(normalized) ? path.resolve(normalized) : path.resolve(path.dirname(source), normalized);
+  if (!/\.docx$/iu.test(absolute)) {
+    throw new RequestError(415, 'unsupported-type', 'the target must be a .docx file');
+  }
+  const fold = value => (process.platform === 'win32' ? value.toLowerCase() : value);
+  if (fold(absolute) === fold(source)) {
+    throw new RequestError(400, 'same-path', 'the target must differ from the source document');
+  }
+  return absolute;
+}
+
 async function handleSave(ctx, body) {
   const target = await resolveDocument(ctx, body);
   const expected = requireString(body.expectedVersion, 'expectedVersion');
@@ -300,6 +319,39 @@ async function handleSave(ctx, body) {
   const result = await runPython('save', target, JSON.stringify({ edits }));
   const version = await versionOf(target);
   return { ok: true, applied: result.applied ?? [], changed: result.changed ?? [], version };
+}
+
+async function handleSaveAs(ctx, body) {
+  const source = await resolveDocument(ctx, body);
+  const target = resolveCopyPath(source, requireString(body.targetPath, 'targetPath'));
+  const expected = requireString(body.expectedVersion, 'expectedVersion');
+  const current = await versionOf(source);
+  if (current !== expected) {
+    throw new RequestError(409, 'conflict', 'the file changed on disk; reload before saving');
+  }
+  try {
+    await fs.stat(target);
+    throw new RequestError(409, 'target-exists', 'the target file already exists');
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+  }
+  let directory;
+  try {
+    directory = await fs.stat(path.dirname(target));
+  } catch {
+    throw new RequestError(400, 'target-missing', 'the target directory does not exist');
+  }
+  if (!directory.isDirectory()) {
+    throw new RequestError(400, 'target-missing', 'the target directory does not exist');
+  }
+  const edits = sanitizeEdits(body.edits);
+  const result = await runPython('save-as', source, JSON.stringify({ target, edits }));
+  return {
+    ok: true,
+    target: result.target ?? target,
+    applied: result.applied ?? [],
+    changed: result.changed ?? [],
+  };
 }
 
 function createHandler(ctx) {
@@ -319,13 +371,16 @@ function createHandler(ctx) {
       const pathname = new URL(req.url ?? '/', 'http://dsh.internal').pathname;
       const action = pathname === `${API_PREFIX}/read` ? 'read'
         : pathname === `${API_PREFIX}/save` ? 'save'
-          : undefined;
+          : pathname === `${API_PREFIX}/save-as` ? 'save-as'
+            : undefined;
       if (action === undefined) {
         sendJson(res, 404, { ok: false, error: { code: 'not-found', message: 'unknown action' } });
         return;
       }
       const body = await readJsonBody(req);
-      const result = action === 'read' ? await handleRead(ctx, body) : await handleSave(ctx, body);
+      const result = action === 'read' ? await handleRead(ctx, body)
+        : action === 'save-as' ? await handleSaveAs(ctx, body)
+          : await handleSave(ctx, body);
       sendJson(res, 200, result);
     } catch (error) {
       const status = error instanceof RequestError ? error.status : 500;

@@ -25,12 +25,21 @@ window.__ModuleLoader__.load({
       'renderer.title': 'DOCX 受限编辑',
       'action.refresh': '刷新',
       'action.save': '保存',
+      'action.saveAs': '另存为',
+      'action.saveCopy': '保存副本',
+      'action.cancel': '取消',
       'status.unsaved': '未保存 {count} 处',
       'status.noChanges': '无改动',
       'status.outsideWorkspace': '工作区外',
       'status.reading': '读取中…',
       'status.loading': '正在解析文档…',
       'status.saved': '已保存 {count} 处修改',
+      'status.savedAs': '已另存为 {path}（原文档未改动）',
+      'saveAs.hint': '目标路径：相对文档目录，或绝对路径；已存在的文件不会被覆盖',
+      'saveAs.suffix': '副本',
+      'error.target-exists': '目标文件已存在，请换一个文件名。',
+      'error.same-path': '目标路径不能与原文档相同。',
+      'error.target-missing': '目标目录不存在。',
       'diff.title': '本次保存的改动',
       'footer.editable': '可编辑 {editable} / 共 {total} 段 · 只编辑正文与表格文字，样式、编号、图片、页眉页脚不动',
       'label.paragraph': '段落 {n}',
@@ -57,12 +66,21 @@ window.__ModuleLoader__.load({
       'renderer.title': 'DOCX restricted editor',
       'action.refresh': 'Refresh',
       'action.save': 'Save',
+      'action.saveAs': 'Save as',
+      'action.saveCopy': 'Save copy',
+      'action.cancel': 'Cancel',
       'status.unsaved': '{count} unsaved',
       'status.noChanges': 'No changes',
       'status.outsideWorkspace': 'Outside workspace',
       'status.reading': 'Loading…',
       'status.loading': 'Parsing the document…',
       'status.saved': 'Saved {count} change(s)',
+      'status.savedAs': 'Saved a copy to {path} (the original is unchanged)',
+      'saveAs.hint': 'Target path: relative to the document folder, or absolute; an existing file is never overwritten',
+      'saveAs.suffix': 'copy',
+      'error.target-exists': 'The target file already exists; choose another name.',
+      'error.same-path': 'The target must differ from the source document.',
+      'error.target-missing': 'The target directory does not exist.',
       'diff.title': 'Changes in this save',
       'footer.editable': 'Editable {editable} of {total} blocks · text only; styles, numbering, images, headers and footers are untouched',
       'label.paragraph': 'Paragraph {n}',
@@ -179,6 +197,17 @@ window.__ModuleLoader__.load({
       return text === key ? failure.message : text;
     }
 
+    /** Suggest a sibling path for Save As: "<name> (copy).docx". */
+    function copySuggestion(filePath) {
+      const slash = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
+      const directory = filePath.slice(0, slash + 1);
+      const name = filePath.slice(slash + 1);
+      const dot = name.toLowerCase().lastIndexOf('.docx');
+      const stem = dot > 0 ? name.slice(0, dot) : name;
+      const extension = dot > 0 ? name.slice(dot) : '';
+      return `${directory}${stem} (${translate('saveAs.suffix')})${extension}`;
+    }
+
     const styles = {
       root: {
         display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0,
@@ -211,6 +240,13 @@ window.__ModuleLoader__.load({
       },
       error: { padding: '6px 10px', fontSize: 12, color: '#c0392b', background: 'rgba(192,57,43,0.08)', flex: '0 0 auto' },
       notice: { padding: '6px 10px', fontSize: 12, background: 'rgba(127,127,127,0.12)', flex: '0 0 auto' },
+      saveAs: {
+        padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6,
+        borderBottom: '1px solid rgba(127,127,127,0.25)', flex: '0 0 auto',
+      },
+      saveAsLabel: { fontSize: 11, opacity: 0.6 },
+      saveAsRow: { display: 'flex', flexDirection: 'column', gap: 6 },
+      saveAsError: { fontSize: 12, color: '#c0392b' },
       loading: { padding: 14, opacity: 0.7 },
       list: {
         flex: '1 1 auto', minHeight: 0, overflow: 'auto', padding: '8px 10px',
@@ -252,6 +288,7 @@ window.__ModuleLoader__.load({
       const [edits, setEdits] = useState({});
       const [error, setError] = useState(null);
       const [notice, setNotice] = useState(null);
+      const [saveAs, setSaveAs] = useState(null);
       const [busy, setBusy] = useState(false);
       const [lastDiff, setLastDiff] = useState(null);
 
@@ -348,6 +385,34 @@ window.__ModuleLoader__.load({
         }
       }, [doc, dirty]);
 
+      const openSaveAs = useCallback(() => {
+        if (!doc || !target) return;
+        setSaveAs({ path: copySuggestion(target.path), error: null });
+      }, [doc, target]);
+
+      const submitSaveAs = useCallback(async () => {
+        if (!doc || !target || saveAs === null) return;
+        const wanted = saveAs.path.trim();
+        if (wanted === '') return;
+        setBusy(true);
+        setSaveAs(current => (current === null ? current : { ...current, error: null }));
+        try {
+          const result = await callApi('save-as', {
+            sessionId: target.sessionId,
+            path: target.path,
+            targetPath: wanted,
+            expectedVersion: doc.version,
+            edits: dirty.map(item => ({ id: item.id, text: item.text })),
+          });
+          setNotice(translate('status.savedAs', { path: result.target }));
+          setSaveAs(null);
+        } catch (failure) {
+          setSaveAs(current => (current === null ? current : { ...current, error: failure }));
+        } finally {
+          setBusy(false);
+        }
+      }, [doc, dirty, saveAs, target]);
+
       const labelById = useMemo(() => {
         const map = new Map();
         if (doc) for (const block of doc.blocks) map.set(block.id, blockTitle(block));
@@ -403,10 +468,39 @@ window.__ModuleLoader__.load({
           h('div', { style: styles.actions },
             h('button', { type: 'button', style: styles.button, disabled: busy, onClick: () => { void load(); } },
               translate('action.refresh')),
+            h('button', { type: 'button', style: styles.button, disabled: busy || !doc, onClick: openSaveAs },
+              translate('action.saveAs')),
             h('button', { type: 'button', style: styles.primary, disabled: busy || dirty.length === 0, onClick: () => { void save(); } },
               translate('action.save')))),
         error ? h('div', { style: styles.error }, `${localizedError(error)}${conflictHint}`) : null,
         notice ? h('div', { style: styles.notice }, notice) : null,
+        saveAs ? h('div', { style: styles.saveAs },
+          h('div', { style: styles.saveAsLabel }, translate('saveAs.hint')),
+          h('div', { style: styles.saveAsRow },
+            h('input', {
+              type: 'text',
+              style: styles.input,
+              value: saveAs.path,
+              spellCheck: false,
+              onChange: event => setSaveAs(current => (current === null ? current : { ...current, path: event.target.value })),
+              onKeyDown: event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void submitSaveAs();
+                }
+                if (event.key === 'Escape') setSaveAs(null);
+              },
+            }),
+            h('div', { style: styles.actions },
+              h('button', { type: 'button', style: styles.button, onClick: () => setSaveAs(null) },
+                translate('action.cancel')),
+              h('button', {
+                type: 'button',
+                style: styles.primary,
+                disabled: busy || saveAs.path.trim() === '',
+                onClick: () => { void submitSaveAs(); },
+              }, translate('action.saveCopy')))),
+          saveAs.error ? h('div', { style: styles.saveAsError }, localizedError(saveAs.error)) : null) : null,
         busy && !doc ? h('div', { style: styles.loading }, translate('status.loading')) : null,
         doc ? h('div', { style: styles.list }, blockNodes) : null,
         lastDiff && lastDiff.length > 0 ? h('div', { style: styles.diff },
