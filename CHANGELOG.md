@@ -27,6 +27,10 @@ All notable changes to this project are recorded here. Versions follow semver.
 
 ### Fixed
 
+- The page view no longer oscillates between two sizes. Its zoom is computed
+  from the document's declared paper width (not from the already-scaled
+  element) and only recomputed when the panel width changes, so a
+  ResizeObserver echo cannot flip the scale back and forth.
 - Rewriting a paragraph no longer flattens its formatting. Text edits are
   mapped onto the existing runs with a character diff, so unchanged text keeps
   its own run and formatting: a paragraph may mix 宋体, Times New Roman and

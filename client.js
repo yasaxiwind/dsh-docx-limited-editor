@@ -787,6 +787,7 @@ window.__ModuleLoader__.load({
             if (cancelled) return;
             const buffer = await loadBytes(target.sessionId, target.path);
             if (cancelled) return;
+            container.innerHTML = '';
             await window.docx.renderAsync(buffer, container, undefined, {
               className: 'docx',
               inWrapper: true,
@@ -799,19 +800,34 @@ window.__ModuleLoader__.load({
               renderEndnotes: true,
               useBase64URL: true,
             });
-            if (cancelled) return;
+            if (cancelled) {
+              container.innerHTML = '';
+              return;
+            }
             splitPages();
             decorate();
+            let lastWidth = -1;
             const fit = () => {
               const wrapper = container.querySelector('.docx-wrapper');
               const section = container.querySelector('section.docx');
               if (wrapper === null || section === null) return;
-              const width = section.getBoundingClientRect().width;
+              const available = container.clientWidth - 16;
+              if (available <= 0) return;
+              const declared = section.style.width || '';
+              const value = parseFloat(declared);
+              const width = Number.isFinite(value) && value > 0
+                ? (declared.endsWith('pt') ? (value * 4) / 3 : value)
+                : section.getBoundingClientRect().width;
               if (width <= 0) return;
-              wrapper.style.zoom = String(Math.min(1, (container.clientWidth - 16) / width));
+              wrapper.style.zoom = String(Math.min(1, available / width));
             };
             fit();
-            observer = new ResizeObserver(fit);
+            lastWidth = container.clientWidth;
+            observer = new ResizeObserver(() => {
+              if (container.clientWidth === lastWidth) return;
+              lastWidth = container.clientWidth;
+              fit();
+            });
             observer.observe(container);
             setPageStatus({ state: 'ready', error: null });
           } catch (failure) {
