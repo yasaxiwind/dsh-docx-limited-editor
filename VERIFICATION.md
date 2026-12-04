@@ -142,7 +142,7 @@ is the same 14 files.
   after merge. Version refreshes come from the nightly npm probe, so no
   follow-up PR is needed.
 
-## Pending
+## Pending (historical, from 0.1.0)
 
 - GitHub repository (`dsh-plugin` topic), tag `v0.1.0`, Release with the registry
   tarball asset, and the CI/Release workflows — blocked until the repository
