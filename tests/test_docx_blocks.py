@@ -51,7 +51,7 @@ def test_reason_codes_are_stable_constants():
 def test_read_classifies_paragraphs_and_cells(sample_doc):
     code, payload = run_cli('read', sample_doc)
     assert code == 0 and payload['ok'] is True
-    assert payload['stats'] == {'total': 10, 'editable': 8, 'locked': 2}
+    assert payload['stats'] == {'total': 10, 'editable': 9, 'locked': 1}
 
     heading = block_by_id(payload, 'p:0')
     assert heading['kind'] == 'paragraph'
@@ -67,11 +67,13 @@ def test_read_classifies_paragraphs_and_cells(sample_doc):
     assert cell['editable'] is True
 
 
-def test_read_marks_mixed_formatting_and_empty_paragraphs_locked(sample_doc):
+def test_read_keeps_mixed_formatting_editable(sample_doc):
+    """Bold and normal runs in one paragraph are editable now: the diff keeps both."""
     _, payload = run_cli('read', sample_doc)
-    assert block_by_id(payload, 'p:2')['reason'] == 'mixed-formatting'
+    mixed = block_by_id(payload, 'p:2')
+    assert mixed['editable'] is True
+    assert mixed['reason'] is None
     assert block_by_id(payload, 'p:3')['reason'] == 'empty-paragraph'
-    assert block_by_id(payload, 'p:2')['editable'] is False
 
 
 def test_read_does_not_modify_the_file(sample_doc):
@@ -221,11 +223,11 @@ def test_save_preserves_paragraph_run_formatting(sample_doc):
 
 def test_save_refuses_locked_block_and_leaves_file_unchanged(sample_doc):
     before = sample_doc.read_bytes()
-    code, result = save_edits(sample_doc, [{'id': 'p:2', 'text': 'try to edit'}])
+    code, result = save_edits(sample_doc, [{'id': 'p:3', 'text': 'try to edit'}])
     assert code == 4
     assert result['ok'] is False
     assert result['error']['code'] == 'refused'
-    assert 'mixed-formatting' in result['error']['message']
+    assert 'empty-paragraph' in result['error']['message']
     assert sample_doc.read_bytes() == before
 
 
@@ -334,7 +336,7 @@ def test_bilingual_language_markers_keep_a_paragraph_editable(tmp_path):
     assert block['reason'] is None
 
 
-def test_bilingual_paragraph_saves_as_one_run(tmp_path):
+def test_bilingual_paragraph_keeps_both_runs(tmp_path):
     path = tmp_path / 'bilingual-save.docx'
     doc = Document()
     paragraph = doc.add_paragraph()
@@ -354,11 +356,11 @@ def test_bilingual_paragraph_saves_as_one_run(tmp_path):
 
     saved = Document(str(path)).paragraphs[0]
     assert saved.text == text
-    assert len(saved.runs) == 1
+    assert len(saved.runs) == 2
 
 
-def test_complementary_font_runs_are_merged_on_save(tmp_path):
-    """宋体 on the Chinese run plus Times New Roman on the English run is one look."""
+def test_complementary_font_runs_survive_save(tmp_path):
+    """宋体 on the Chinese run stays there; Times New Roman stays on the English run."""
     path = tmp_path / 'fonts.docx'
     doc = Document()
     paragraph = doc.add_paragraph()
@@ -378,25 +380,41 @@ def test_complementary_font_runs_are_merged_on_save(tmp_path):
     assert result['ok'] is True
 
     saved = Document(str(path)).paragraphs[0]
-    fonts = saved.runs[0]._r.rPr.rFonts
-    assert fonts.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}eastAsia') == '宋体'
-    assert fonts.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}ascii') == 'Times New Roman'
-    assert fonts.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}hAnsi') == 'Times New Roman'
+    assert saved.text == text
+    namespace = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+    fonts = [run._r.rPr.rFonts for run in saved.runs if run._r.rPr is not None and run._r.rPr.rFonts is not None]
+    west = [item for item in fonts if item.get(namespace + 'ascii') == 'Times New Roman']
+    east = [item for item in fonts if item.get(namespace + 'eastAsia') == '宋体']
+    assert west, 'the Latin font must stay on its run'
+    assert east, 'the East Asian font must stay on its run'
 
 
-def test_conflicting_fonts_are_still_mixed_formatting(tmp_path):
-    path = tmp_path / 'conflict.docx'
+def test_three_font_paragraph_keeps_every_run(tmp_path):
+    """Chinese 宋体 plus English Times New Roman and JhengHei stays three looks."""
+    path = tmp_path / 'three-fonts.docx'
     doc = Document()
     paragraph = doc.add_paragraph()
-    add_run_fonts(paragraph.add_run('Arial part'), ascii='Arial')
-    add_run_fonts(paragraph.add_run(' Roman part'), ascii='Times New Roman')
+    add_run_fonts(paragraph.add_run('中文宋体正文'), eastAsia='宋体')
+    add_run_fonts(paragraph.add_run(' Times New Roman '), ascii='Times New Roman', hAnsi='Times New Roman')
+    add_run_fonts(paragraph.add_run('JhengHei'), ascii='Microsoft JhengHei UI', hAnsi='Microsoft JhengHei UI')
     doc.save(str(path))
 
     code, payload = run_cli('read', path)
     assert code == 0
-    block = block_by_id(payload, 'p:0')
-    assert block['editable'] is False
-    assert block['reason'] == 'mixed-formatting'
+    assert block_by_id(payload, 'p:0')['editable'] is True
+
+    text = '中文宋体正文 Times New Roman JhengHe'
+    code, result = save_edits(path, [{'id': 'p:0', 'text': text}])
+    assert code == 0
+    assert result['ok'] is True
+
+    saved = Document(str(path)).paragraphs[0]
+    assert saved.text == text
+    namespace = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+    fonts = [run._r.rPr.rFonts for run in saved.runs if run._r.rPr is not None and run._r.rPr.rFonts is not None]
+    assert any(item.get(namespace + 'ascii') == 'Microsoft JhengHei UI' for item in fonts)
+    assert any(item.get(namespace + 'ascii') == 'Times New Roman' for item in fonts)
+    assert any(item.get(namespace + 'eastAsia') == '宋体' for item in fonts)
 
 
 def test_tracked_formatting_change_is_refused(tmp_path):
@@ -452,14 +470,17 @@ def test_save_preserves_superscript_markers(tmp_path):
     assert '' .join(run.text for run in saved.runs) == text
 
 
-def test_save_refuses_when_a_superscript_marker_changes(tmp_path):
+def test_save_keeps_a_renumbered_superscript_marker(tmp_path):
     path = _citation_doc(tmp_path)
-    before = path.read_bytes()
     text = '磁流变阻尼器的响应速度很快[9]，且能实时调节阻尼力[2]。'
     code, result = save_edits(path, [{'id': 'p:0', 'text': text}])
-    assert code == 4
-    assert result['error']['code'] == 'superscript-changed'
-    assert path.read_bytes() == before
+    assert code == 0
+    assert result['ok'] is True
+
+    saved = Document(str(path)).paragraphs[0]
+    assert saved.text == text
+    markers = [run for run in saved.runs if docx_blocks.vertical_align(run._r) == 'superscript']
+    assert [run.text for run in markers] == ['[9]', '[2]']
 
 
 def test_footnote_reference_paragraph_is_locked(tmp_path):

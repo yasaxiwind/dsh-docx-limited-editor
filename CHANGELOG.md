@@ -13,20 +13,18 @@ All notable changes to this project are recorded here. Versions follow semver.
 
 ### Fixed
 
-- A Chinese paragraph that contains some English is no longer reported as
-  "mixed formatting". Word tags each run with its proofing language
-  (`w:lang`, `w:noProof`) and often puts the Latin font (`Times New Roman`) on
-  one run and the East Asian font (宋体) on another; those differences are now
-  ignored for the read-only decision, and the font attributes are merged into
-  the rewritten run. Runs that really differ in bold/size/colour are still
-  refused, and tracked formatting changes (`w:rPrChange`) are now reported as
-  `tracked-changes`.
-- A paragraph with superscript/subscript citation markers (for example
-  `[1]`, `[2]`) is no longer read-only. The markers are kept as their own runs
-  when the paragraph is rewritten, so they stay raised. If an edit changes a
-  marker's text, the save is refused with the localized
-  `error.superscript-changed` message instead of flattening it, and footnote /
-  endnote references are reported as the new `note-reference` reason.
+- Rewriting a paragraph no longer flattens its formatting. Text edits are
+  mapped onto the existing runs with a character diff, so unchanged text keeps
+  its own run and formatting: a paragraph may mix 宋体, Times New Roman and
+  Microsoft JhengHei UI (or bold, sizes, colours and superscript citations) and
+  still be edited without turning the whole paragraph into one font.
+- Paragraphs with several fonts, bold/normal runs or superscript/subscript
+  citation markers are no longer read-only; the previous "mixed formatting"
+  refusal is gone because the formatting is now preserved run by run.
+  Renaming a marker (`[1]` → `[9]`) keeps it superscript.
+- Footnote and endnote references are reported as the new `note-reference`
+  reason and stay read-only; tracked formatting changes (`w:rPrChange`) are
+  still reported as `tracked-changes`.
 
 ## 0.1.1 — 2026-11-29
 

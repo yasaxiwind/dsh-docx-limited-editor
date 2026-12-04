@@ -20,9 +20,9 @@ half maps them to localized text, so this module carries no display copy.
 """
 
 import copy
+import difflib
 import json
 import os
-import re
 import sys
 import tempfile
 
@@ -64,79 +64,7 @@ class Refused(Exception):
         self.code = code
 
 
-# Run properties that describe proofing metadata or a vertical shift rather
-# than a conflicting look. Word writes proofing metadata per run when a
-# paragraph mixes Chinese and English; superscript/subscript runs are usually
-# citation markers ("[1]") that are preserved separately when the text is
-# rewritten.
-NON_VISUAL_RPR = frozenset((
-    qn('w:lang'), qn('w:noProof'), qn('w:rPrChange'), qn('w:vertAlign'),
-))
-
 VERTICAL_ALIGN_VALUES = ('superscript', 'subscript')
-
-
-def _canonical(element):
-    """Stable text for one rPr child, independent of serialization details."""
-    parts = [etree.QName(element).localname]
-    for name in sorted(element.attrib):
-        parts.append('%s=%s' % (etree.QName(name).localname, element.get(name)))
-    for child in element:
-        parts.append(_canonical(child))
-    return '(' + ' '.join(parts) + ')'
-
-
-def _visual_parts(run):
-    """Split one run's properties into (visual signature, font attributes).
-
-    Font attributes are compared separately because a Chinese/English paragraph
-    normally carries its Latin font on one run and its East Asian font on
-    another; together they describe one uniform look.
-    """
-    rpr = run.find(qn('w:rPr'))
-    parts = []
-    fonts = {}
-    if rpr is not None:
-        for child in rpr:
-            if child.tag in NON_VISUAL_RPR:
-                continue
-            if child.tag == qn('w:rFonts'):
-                for name, value in child.attrib.items():
-                    fonts[etree.QName(name).localname] = value
-                continue
-            parts.append(_canonical(child))
-    return tuple(sorted(parts)), fonts
-
-
-def rpr_signature(run):
-    """Comparable visual identity of one run (language metadata excluded)."""
-    parts, fonts = _visual_parts(run)
-    rendered_fonts = ';'.join('%s=%s' % item for item in sorted(fonts.items()))
-    return '%s|fonts:%s' % ('|'.join(parts), rendered_fonts)
-
-
-def merged_fonts(runs):
-    """Font attributes shared by the runs, or None when two runs disagree.
-
-    A missing attribute is not a conflict: the other run simply states the font
-    for a script it owns (Latin on one run, East Asian on the other).
-    """
-    merged = {}
-    for run in runs:
-        _, fonts = _visual_parts(run)
-        for name, value in fonts.items():
-            if name in merged and merged[name] != value:
-                return None
-            merged[name] = value
-    return merged
-
-
-def formatting_is_uniform(runs):
-    """True when the runs differ only in proofing metadata or complementary fonts."""
-    signatures = {_visual_parts(run)[0] for run in runs}
-    if len(signatures) > 1:
-        return False
-    return merged_fonts(runs) is not None
 
 
 def direct_runs(paragraph_el):
@@ -157,9 +85,28 @@ def vertical_align(run):
     return value if value in VERTICAL_ALIGN_VALUES else None
 
 
-def special_runs(runs):
-    """Runs that carry superscript/subscript text and must keep their formatting."""
-    return [run for run in runs if vertical_align(run) is not None]
+def _rpr_of(run):
+    return run.find(qn('w:rPr'))
+
+
+def _rpr_key(rpr):
+    return b'' if rpr is None else etree.tostring(rpr)
+
+
+def _text_node(text):
+    node = OxmlElement('w:t')
+    node.text = text
+    node.set(qn('xml:space'), 'preserve')
+    return node
+
+
+def _new_run(rpr, text):
+    """A new run carrying a copy of `rpr` and `text`."""
+    run = OxmlElement('w:r')
+    if rpr is not None:
+        run.append(copy.deepcopy(rpr))
+    run.append(_text_node(text))
+    return run
 
 
 def refusal_reason(paragraph_el):
@@ -171,11 +118,6 @@ def refusal_reason(paragraph_el):
     runs = direct_runs(paragraph_el)
     if not runs:
         return REASON_EMPTY_PARAGRAPH
-    if not formatting_is_uniform(runs):
-        return REASON_MIXED_FORMATTING
-    for run in special_runs(runs):
-        if run_text(run) == '':
-            return REASON_MIXED_FORMATTING
     for run in runs:
         if run.xpath('.//w:br') or run.xpath('.//w:tab'):
             return REASON_LINE_BREAK
@@ -271,106 +213,70 @@ def cmd_read(path):
     }, ensure_ascii=False))
 
 
-def _merge_fonts_into(rpr, fonts):
-    """Write the merged rFonts attributes onto one rPr, keeping schema order."""
-    rfonts = rpr.find(qn('w:rFonts'))
-    if rfonts is None:
-        rfonts = OxmlElement('w:rFonts')
-        style = rpr.find(qn('w:rStyle'))
-        if style is not None:
-            style.addnext(rfonts)
-        else:
-            rpr.insert(0, rfonts)
-    for name, value in fonts.items():
-        rfonts.set(qn('w:' + name), value)
-
-
-def _text_node(text):
-    node = OxmlElement('w:t')
-    node.text = text
-    node.set(qn('xml:space'), 'preserve')
-    return node
-
-
-def _new_run(rpr, fonts, text):
-    """A new run carrying a copy of `rpr` with the merged font attributes."""
-    run = OxmlElement('w:r')
-    copied = copy.deepcopy(rpr) if rpr is not None else OxmlElement('w:rPr')
-    if fonts:
-        _merge_fonts_into(copied, fonts)
-    if len(copied) > 0:
-        run.append(copied)
-    run.append(_text_node(text))
-    return run
-
-
-def _marker_run(run, text):
-    """A copy of a superscript/subscript run whose text is `text`."""
-    clone = copy.deepcopy(run)
-    for node in clone.xpath('./w:t'):
-        clone.remove(node)
-    clone.append(_text_node(text))
-    return clone
-
-
-def _whole_marker(text, start, token):
-    """Reject a token glued to ASCII letters/digits, e.g. '[1]' inside '[10]'."""
-    end = start + len(token)
-    before = text[start - 1] if start > 0 else ''
-    after = text[end] if end < len(text) else ''
-    return not (before and re.match(r'[0-9A-Za-z]', before)) and not (after and re.match(r'[0-9A-Za-z]', after))
+def _anchor_run(spans, position, runs):
+    """The run whose formatting an insertion at `position` should inherit."""
+    previous = runs[0]
+    for start, end, run in spans:
+        if start <= position < end:
+            return run
+        if end <= position:
+            previous = run
+    return previous
 
 
 def apply_edit(paragraph_el, text):
+    """Rewrite the paragraph text while keeping every run's own formatting.
+
+    The new text is mapped onto the old runs with a character diff: unchanged
+    stretches stay in their original runs, inserted or replaced text takes the
+    formatting of the run at that position, and adjacent runs with identical
+    formatting are joined again. A paragraph with several fonts therefore keeps
+    all of them, instead of being flattened to one font.
+    """
     runs = direct_runs(paragraph_el)
     if not runs:
         raise Refused('empty paragraph')
-    markers = special_runs(runs)
-    if not markers:
-        fonts = merged_fonts(runs)
-        if fonts is None:
-            raise Refused('conflicting run fonts')
-        first = runs[0]
-        rpr = first.find(qn('w:rPr'))
-        if rpr is None:
-            rpr = OxmlElement('w:rPr')
-            first.insert(0, rpr)
-        if fonts:
-            _merge_fonts_into(rpr, fonts)
-        for node in first.xpath('./w:t'):
-            first.remove(node)
-        first.append(_text_node(text))
-        for run in runs[1:]:
-            run.getparent().remove(run)
-        return
+    if text == '':
+        raise Refused('empty text is not supported; delete the paragraph in Word')
 
-    base_runs = [run for run in runs if vertical_align(run) is None]
-    fonts = merged_fonts(base_runs or runs)
-    if fonts is None:
-        raise Refused('conflicting run fonts')
-    base_rpr = (base_runs or runs)[0].find(qn('w:rPr'))
+    old_text = ''.join(run_text(run) for run in runs)
+    spans = []
+    cursor = 0
+    for run in runs:
+        length = len(run_text(run))
+        spans.append((cursor, cursor + length, run))
+        cursor += length
+
+    pieces = []
+    matcher = difflib.SequenceMatcher(a=old_text, b=text, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == 'equal':
+            for start, end, run in spans:
+                lo, hi = max(i1, start), min(i2, end)
+                if lo >= hi:
+                    continue
+                piece = text[j1 + (lo - i1): j1 + (hi - i1)]
+                pieces.append((piece, _rpr_of(run)))
+        elif tag in ('insert', 'replace'):
+            pieces.append((text[j1:j2], _rpr_of(_anchor_run(spans, i1, runs))))
 
     rebuilt = []
-    cursor = 0
-    for marker in markers:
-        token = run_text(marker)
-        if token == '':
-            raise Refused('a superscript marker has no text', 'superscript-changed')
-        index = text.find(token, cursor)
-        if index < 0 or not _whole_marker(text, index, token):
-            raise Refused('the superscript marker %r was changed' % token, 'superscript-changed')
-        if index > cursor:
-            rebuilt.append(_new_run(base_rpr, fonts, text[cursor:index]))
-        rebuilt.append(_marker_run(marker, token))
-        cursor = index + len(token)
-    if cursor < len(text):
-        rebuilt.append(_new_run(base_rpr, fonts, text[cursor:]))
-    if ''.join(run_text(run) for run in rebuilt) != text:
-        raise Refused('the superscript markers could not be preserved', 'superscript-changed')
+    for piece, rpr in pieces:
+        if not piece:
+            continue
+        key = _rpr_key(rpr)
+        if rebuilt and rebuilt[-1][1] == key:
+            rebuilt[-1][0] += piece
+        else:
+            rebuilt.append([piece, key, rpr])
+    if not rebuilt:
+        raise Refused('empty text is not supported; delete the paragraph in Word')
+    if ''.join(piece for piece, _, _ in rebuilt) != text:
+        raise Refused('the edit could not be mapped onto the existing runs')
 
     anchor = runs[0]
-    for run in rebuilt:
-        anchor.addprevious(run)
+    for piece, _, rpr in rebuilt:
+        anchor.addprevious(_new_run(rpr, piece))
     for run in runs:
         paragraph_el.remove(run)
 

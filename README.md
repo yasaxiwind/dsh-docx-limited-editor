@@ -18,17 +18,15 @@ English | [中文](#中文)
   editable blocks.
 - Refuses, with a stated reason, every block whose text cannot be replaced
   safely: tracked changes, fields, images/objects, content controls, hyperlinks,
-  formatting that really differs inside one paragraph (bold, size, colour…),
-  line breaks or tabs, empty paragraphs, and vertically merged continuation
-  cells. Word's per-run proofing language (`w:lang`, `w:noProof`) and the usual
-  Chinese/English split of fonts (宋体 on the Chinese run, Times New Roman on
-  the English run) are not treated as mixed formatting; their font attributes
-  are merged when the paragraph is rewritten.
-- Keeps superscript/subscript citation markers (`[1]`, `[2]`) as their own runs
-  when a paragraph is rewritten, so the markers stay raised after the edit. If
-  the edit changes a marker's text itself, the save is refused with an
-  explanation instead of silently flattening it. Footnote and endnote
-  references are reported as `note-reference` and stay read-only.
+  line breaks or tabs, empty paragraphs, footnote/endnote references and
+  vertically merged continuation cells.
+- Rewrites text with a character diff so every run keeps its own formatting.
+  A paragraph may mix bold, sizes, colours, superscript citations and several
+  fonts (宋体 for Chinese, Times New Roman and Microsoft JhengHei UI for
+  English) and still be edited: untouched runs stay exactly as they were, and
+  only the edited characters take the formatting at their position.
+- Keeps superscript/subscript citation markers (`[1]`, `[2]`) raised after an
+  edit; renaming a marker (`[1]` → `[9]`) keeps it superscript.
 - Saves with a content hash version guard: if the file changed on disk, the save
   reports a conflict instead of overwriting.
 - Writes atomically (temporary file in the same directory, then `os.replace`)
