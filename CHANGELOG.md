@@ -2,7 +2,7 @@
 
 All notable changes to this project are recorded here. Versions follow semver.
 
-## Unreleased
+## 0.2.2 — 2026-12-04
 
 ### Added
 

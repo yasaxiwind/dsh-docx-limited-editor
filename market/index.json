@@ -31,7 +31,7 @@
         "en": "Edit paragraph and table-cell text of a .docx in the right Sidebar; structural content stays untouched, saves are version-guarded and atomic.",
         "zh": "在右侧边栏直接修改 .docx 的段落与表格文字；结构一律不动，保存带版本守卫并原子写回。"
       },
-      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IkRPQ1ggcmVzdHJpY3RlZCBlZGl0b3IiPg0KICA8cmVjdCB4PSI3IiB5PSI1IiB3aWR0aD0iMzgiIGhlaWdodD0iNTAiIHJ4PSI0IiBmaWxsPSJub25lIiBzdHJva2U9IiM0ZDZiZmUiIHN0cm9rZS13aWR0aD0iMy4yIi8+DQogIDxwYXRoIGQ9Ik0xNiAxN2gyME0xNiAyNmgyME0xNiAzNWgxMiIgc3Ryb2tlPSIjNGQ2YmZlIiBzdHJva2Utd2lkdGg9IjMuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+DQogIDxwYXRoIGQ9Ik0zOCA0N2wxMy0xMyA2IDYtMTMgMTMtNyAxeiIgZmlsbD0iIzRkNmJmZSIgb3BhY2l0eT0iMC45MiIvPg0KICA8cGF0aCBkPSJNNTEgMzRsMy4yLTMuMmEzLjEgMy4xIDAgMCAxIDQuNCAwbDEuNiAxLjZhMy4xIDMuMSAwIDAgMSAwIDQuNEw1NyA0MHoiIGZpbGw9IiM0ZDZiZmUiLz4NCjwvc3ZnPg0K",
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IkRPQ1ggcmVzdHJpY3RlZCBlZGl0b3IiPgogIDxyZWN0IHg9IjciIHk9IjUiIHdpZHRoPSIzOCIgaGVpZ2h0PSI1MCIgcng9IjQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzRkNmJmZSIgc3Ryb2tlLXdpZHRoPSIzLjIiLz4KICA8cGF0aCBkPSJNMTYgMTdoMjBNMTYgMjZoMjBNMTYgMzVoMTIiIHN0cm9rZT0iIzRkNmJmZSIgc3Ryb2tlLXdpZHRoPSIzLjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxwYXRoIGQ9Ik0zOCA0N2wxMy0xMyA2IDYtMTMgMTMtNyAxeiIgZmlsbD0iIzRkNmJmZSIgb3BhY2l0eT0iMC45MiIvPgogIDxwYXRoIGQ9Ik01MSAzNGwzLjItMy4yYTMuMSAzLjEgMCAwIDEgNC40IDBsMS42IDEuNmEzLjEgMy4xIDAgMCAxIDAgNC40TDU3IDQweiIgZmlsbD0iIzRkNmJmZSIvPgo8L3N2Zz4K",
       "author": "dsh-docx-limited-editor contributors",
       "homepage": "https://github.com/yasaxiwind/dsh-docx-limited-editor#readme",
       "repository": {
@@ -51,7 +51,7 @@
       },
       "versions": [
         {
-          "version": "0.2.0",
+          "version": "0.2.2",
           "source": {
             "type": "npm"
           },
