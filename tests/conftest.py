@@ -110,6 +110,47 @@ def add_content_control(paragraph, text='controlled'):
     paragraph._p.append(control)
 
 
+def add_run_language(run, value=None, east_asia='zh-CN'):
+    """Mark a run's proofing language, as Word does in a Chinese/English paragraph."""
+    lang = OxmlElement('w:lang')
+    if value is not None:
+        lang.set(qn('w:val'), value)
+    if east_asia is not None:
+        lang.set(qn('w:eastAsia'), east_asia)
+    run._r.get_or_add_rPr().append(lang)
+
+
+def add_run_no_proof(run):
+    """Mark a run as excluded from proofing (w:noProof), another non-visual flag."""
+    run._r.get_or_add_rPr().append(OxmlElement('w:noProof'))
+
+
+def add_run_fonts(run, **attributes):
+    """Set w:rFonts attributes on one run, e.g. ascii='Times New Roman'."""
+    rpr = run._r.get_or_add_rPr()
+    fonts = rpr.find(qn('w:rFonts'))
+    if fonts is None:
+        fonts = OxmlElement('w:rFonts')
+        style = rpr.find(qn('w:rStyle'))
+        if style is not None:
+            style.addnext(fonts)
+        else:
+            rpr.insert(0, fonts)
+    for name, value in attributes.items():
+        fonts.set(qn('w:' + name), value)
+
+
+def add_tracked_formatting(paragraph, text='formatted'):
+    """Append a run whose formatting change is tracked (w:rPrChange)."""
+    run = paragraph.add_run(text)
+    change = OxmlElement('w:rPrChange')
+    change.set(qn('w:id'), '7')
+    change.set(qn('w:author'), 'pytest')
+    change.set(qn('w:date'), '2020-01-01T00:00:00Z')
+    change.append(OxmlElement('w:rPr'))
+    run._r.get_or_add_rPr().append(change)
+
+
 @pytest.fixture
 def sample_doc(tmp_path):
     """A document with a heading, plain text, mixed formatting, an empty paragraph and a table."""

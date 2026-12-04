@@ -11,6 +11,17 @@ All notable changes to this project are recorded here. Versions follow semver.
   it **Outside workspace** / 工作区外. Relative paths stay confined to the
   workspace, and a relative `..` escape is still refused.
 
+### Fixed
+
+- A Chinese paragraph that contains some English is no longer reported as
+  "mixed formatting". Word tags each run with its proofing language
+  (`w:lang`, `w:noProof`) and often puts the Latin font (`Times New Roman`) on
+  one run and the East Asian font (宋体) on another; those differences are now
+  ignored for the read-only decision, and the font attributes are merged into
+  the rewritten run. Runs that really differ in bold/size/colour are still
+  refused, and tracked formatting changes (`w:rPrChange`) are now reported as
+  `tracked-changes`.
+
 ## 0.1.1 — 2026-11-29
 
 ### Changed

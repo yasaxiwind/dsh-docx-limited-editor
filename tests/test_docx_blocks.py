@@ -14,7 +14,11 @@ from conftest import (
     PLUGIN_ROOT,
     add_content_control,
     add_hyperlink,
+    add_run_fonts,
+    add_run_language,
+    add_run_no_proof,
     add_simple_field,
+    add_tracked_formatting,
     add_tracked_insert,
     block_by_id,
     paragraph_texts,
@@ -305,3 +309,103 @@ def test_corrupt_document_reports_python_error(tmp_path):
     code, result = run_cli('read', path)
     assert code == 1
     assert result['error']['code'] == 'python-error'
+
+
+# ------------------------------------------------- bilingual formatting (Word)
+
+def test_bilingual_language_markers_keep_a_paragraph_editable(tmp_path):
+    """Word writes w:lang/w:noProof per run; that alone is not mixed formatting."""
+    path = tmp_path / 'bilingual.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph()
+    chinese = paragraph.add_run('本文使用宋体正文。')
+    add_run_language(chinese)
+    add_run_no_proof(chinese)
+    english = paragraph.add_run(' Times New Roman for English ')
+    add_run_language(english, 'en-US')
+    doc.save(str(path))
+
+    code, payload = run_cli('read', path)
+    assert code == 0
+    block = block_by_id(payload, 'p:0')
+    assert block['editable'] is True
+    assert block['reason'] is None
+
+
+def test_bilingual_paragraph_saves_as_one_run(tmp_path):
+    path = tmp_path / 'bilingual-save.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph()
+    add_run_language(paragraph.add_run('中文正文。'))
+    add_run_language(paragraph.add_run(' English term '), 'en-US')
+    doc.save(str(path))
+
+    code, payload = run_cli('read', path)
+    assert code == 0
+    assert block_by_id(payload, 'p:0')['editable'] is True
+
+    text = '中文正文。 English term 已更新。'
+    code, result = save_edits(path, [{'id': 'p:0', 'text': text}])
+    assert code == 0
+    assert result['ok'] is True
+    assert result['changed'][0]['after'] == text
+
+    saved = Document(str(path)).paragraphs[0]
+    assert saved.text == text
+    assert len(saved.runs) == 1
+
+
+def test_complementary_font_runs_are_merged_on_save(tmp_path):
+    """宋体 on the Chinese run plus Times New Roman on the English run is one look."""
+    path = tmp_path / 'fonts.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph()
+    chinese = paragraph.add_run('中文正文。')
+    add_run_fonts(chinese, eastAsia='宋体')
+    english = paragraph.add_run(' Times New Roman ')
+    add_run_fonts(english, ascii='Times New Roman', hAnsi='Times New Roman')
+    doc.save(str(path))
+
+    code, payload = run_cli('read', path)
+    assert code == 0
+    assert block_by_id(payload, 'p:0')['editable'] is True
+
+    text = '中文正文。 Times New Roman 已更新。'
+    code, result = save_edits(path, [{'id': 'p:0', 'text': text}])
+    assert code == 0
+    assert result['ok'] is True
+
+    saved = Document(str(path)).paragraphs[0]
+    fonts = saved.runs[0]._r.rPr.rFonts
+    assert fonts.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}eastAsia') == '宋体'
+    assert fonts.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}ascii') == 'Times New Roman'
+    assert fonts.get('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}hAnsi') == 'Times New Roman'
+
+
+def test_conflicting_fonts_are_still_mixed_formatting(tmp_path):
+    path = tmp_path / 'conflict.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph()
+    add_run_fonts(paragraph.add_run('Arial part'), ascii='Arial')
+    add_run_fonts(paragraph.add_run(' Roman part'), ascii='Times New Roman')
+    doc.save(str(path))
+
+    code, payload = run_cli('read', path)
+    assert code == 0
+    block = block_by_id(payload, 'p:0')
+    assert block['editable'] is False
+    assert block['reason'] == 'mixed-formatting'
+
+
+def test_tracked_formatting_change_is_refused(tmp_path):
+    path = tmp_path / 'rprchange.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph()
+    add_tracked_formatting(paragraph)
+    doc.save(str(path))
+
+    code, payload = run_cli('read', path)
+    assert code == 0
+    block = block_by_id(payload, 'p:0')
+    assert block['editable'] is False
+    assert block['reason'] == 'tracked-changes'

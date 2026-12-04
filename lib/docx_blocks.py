@@ -24,6 +24,8 @@ import os
 import sys
 import tempfile
 
+from lxml import etree
+
 from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -42,7 +44,7 @@ REASON_MERGED_CELL = 'merged-cell'
 
 # XPath groups, checked in order; the first match names the reason.
 REFUSE_XPATH = (
-    (('.//w:ins', './/w:del', './/w:moveFrom', './/w:moveTo'), REASON_TRACKED_CHANGES),
+    (('.//w:ins', './/w:del', './/w:moveFrom', './/w:moveTo', './/w:rPrChange'), REASON_TRACKED_CHANGES),
     (('.//w:fldSimple', './/w:instrText'), REASON_FIELD),
     (('.//w:drawing', './/w:pict', './/w:object'), REASON_DRAWING),
     (('.//w:sdt',), REASON_CONTENT_CONTROL),
@@ -54,10 +56,75 @@ class Refused(Exception):
     """The block is not editable under the restricted rules."""
 
 
-def rpr_signature(run):
-    """Formatting identity of one run; equal signatures mean one uniform look."""
+# Run properties that describe proofing metadata rather than what the reader
+# sees. Word writes them per run when a paragraph mixes Chinese and English, so
+# they must not count as "mixed formatting" on their own.
+NON_VISUAL_RPR = frozenset((
+    qn('w:lang'), qn('w:noProof'), qn('w:rPrChange'),
+))
+
+
+def _canonical(element):
+    """Stable text for one rPr child, independent of serialization details."""
+    parts = [etree.QName(element).localname]
+    for name in sorted(element.attrib):
+        parts.append('%s=%s' % (etree.QName(name).localname, element.get(name)))
+    for child in element:
+        parts.append(_canonical(child))
+    return '(' + ' '.join(parts) + ')'
+
+
+def _visual_parts(run):
+    """Split one run's properties into (visual signature, font attributes).
+
+    Font attributes are compared separately because a Chinese/English paragraph
+    normally carries its Latin font on one run and its East Asian font on
+    another; together they describe one uniform look.
+    """
     rpr = run.find(qn('w:rPr'))
-    return '' if rpr is None else str(rpr.xml)
+    parts = []
+    fonts = {}
+    if rpr is not None:
+        for child in rpr:
+            if child.tag in NON_VISUAL_RPR:
+                continue
+            if child.tag == qn('w:rFonts'):
+                for name, value in child.attrib.items():
+                    fonts[etree.QName(name).localname] = value
+                continue
+            parts.append(_canonical(child))
+    return tuple(sorted(parts)), fonts
+
+
+def rpr_signature(run):
+    """Comparable visual identity of one run (language metadata excluded)."""
+    parts, fonts = _visual_parts(run)
+    rendered_fonts = ';'.join('%s=%s' % item for item in sorted(fonts.items()))
+    return '%s|fonts:%s' % ('|'.join(parts), rendered_fonts)
+
+
+def merged_fonts(runs):
+    """Font attributes shared by the runs, or None when two runs disagree.
+
+    A missing attribute is not a conflict: the other run simply states the font
+    for a script it owns (Latin on one run, East Asian on the other).
+    """
+    merged = {}
+    for run in runs:
+        _, fonts = _visual_parts(run)
+        for name, value in fonts.items():
+            if name in merged and merged[name] != value:
+                return None
+            merged[name] = value
+    return merged
+
+
+def formatting_is_uniform(runs):
+    """True when the runs differ only in proofing metadata or complementary fonts."""
+    signatures = {_visual_parts(run)[0] for run in runs}
+    if len(signatures) > 1:
+        return False
+    return merged_fonts(runs) is not None
 
 
 def direct_runs(paragraph_el):
@@ -78,7 +145,7 @@ def refusal_reason(paragraph_el):
     runs = direct_runs(paragraph_el)
     if not runs:
         return REASON_EMPTY_PARAGRAPH
-    if len({rpr_signature(run) for run in runs}) > 1:
+    if not formatting_is_uniform(runs):
         return REASON_MIXED_FORMATTING
     for run in runs:
         if run.xpath('.//w:br') or run.xpath('.//w:tab'):
@@ -175,21 +242,40 @@ def cmd_read(path):
     }, ensure_ascii=False))
 
 
+def _merge_fonts_into(rpr, fonts):
+    """Write the merged rFonts attributes onto one rPr, keeping schema order."""
+    rfonts = rpr.find(qn('w:rFonts'))
+    if rfonts is None:
+        rfonts = OxmlElement('w:rFonts')
+        style = rpr.find(qn('w:rStyle'))
+        if style is not None:
+            style.addnext(rfonts)
+        else:
+            rpr.insert(0, rfonts)
+    for name, value in fonts.items():
+        rfonts.set(qn('w:' + name), value)
+
+
 def apply_edit(paragraph_el, text):
     runs = direct_runs(paragraph_el)
     if not runs:
         raise Refused('empty paragraph')
+    fonts = merged_fonts(runs)
+    if fonts is None:
+        raise Refused('conflicting run fonts')
     first = runs[0]
+    rpr = first.find(qn('w:rPr'))
+    if rpr is None:
+        rpr = OxmlElement('w:rPr')
+        first.insert(0, rpr)
+    if fonts:
+        _merge_fonts_into(rpr, fonts)
     for node in first.xpath('./w:t'):
         first.remove(node)
     node = OxmlElement('w:t')
     node.text = text
     node.set(qn('xml:space'), 'preserve')
-    rpr = first.find(qn('w:rPr'))
-    if rpr is not None:
-        rpr.addnext(node)
-    else:
-        first.insert(0, node)
+    first.append(node)
     for run in runs[1:]:
         run.getparent().remove(run)
 
