@@ -37,6 +37,9 @@ window.__ModuleLoader__.load({
       'status.savedAs': '已另存为 {path}（原文档未改动）',
       'saveAs.hint': '目标路径：相对文档目录，或绝对路径；已存在的文件不会被覆盖',
       'saveAs.suffix': '副本',
+      'saveAs.title': '另存为副本',
+      'error.dialog-unavailable': '无法弹出系统保存对话框，已改为手动输入路径。',
+      'error.dialog-timeout': '系统保存对话框超时，已改为手动输入路径。',
       'error.target-exists': '目标文件已存在，请换一个文件名。',
       'error.same-path': '目标路径不能与原文档相同。',
       'error.target-missing': '目标目录不存在。',
@@ -78,6 +81,9 @@ window.__ModuleLoader__.load({
       'status.savedAs': 'Saved a copy to {path} (the original is unchanged)',
       'saveAs.hint': 'Target path: relative to the document folder, or absolute; an existing file is never overwritten',
       'saveAs.suffix': 'copy',
+      'saveAs.title': 'Save a copy as',
+      'error.dialog-unavailable': 'The system save dialog is unavailable; enter the path manually.',
+      'error.dialog-timeout': 'The system save dialog timed out; enter the path manually.',
       'error.target-exists': 'The target file already exists; choose another name.',
       'error.same-path': 'The target must differ from the source document.',
       'error.target-missing': 'The target directory does not exist.',
@@ -206,6 +212,13 @@ window.__ModuleLoader__.load({
       const stem = dot > 0 ? name.slice(0, dot) : name;
       const extension = dot > 0 ? name.slice(dot) : '';
       return `${directory}${stem} (${translate('saveAs.suffix')})${extension}`;
+    }
+
+    /** The file-name part of the Save As suggestion, for the native dialog. */
+    function copySuggestionName(filePath) {
+      const suggestion = copySuggestion(filePath);
+      const slash = Math.max(suggestion.lastIndexOf('/'), suggestion.lastIndexOf('\\'));
+      return suggestion.slice(slash + 1);
     }
 
     const styles = {
@@ -385,10 +398,38 @@ window.__ModuleLoader__.load({
         }
       }, [doc, dirty]);
 
-      const openSaveAs = useCallback(() => {
+      const pickSavePath = useCallback(async () => {
         if (!doc || !target) return;
-        setSaveAs({ path: copySuggestion(target.path), error: null });
-      }, [doc, target]);
+        setBusy(true);
+        setError(null);
+        setNotice(null);
+        try {
+          const picked = await callApi('pick-save-path', {
+            sessionId: target.sessionId,
+            path: target.path,
+            suggestedName: copySuggestionName(target.path),
+            title: translate('saveAs.title'),
+          });
+          if (picked.canceled) return;
+          const result = await callApi('save-as', {
+            sessionId: target.sessionId,
+            path: target.path,
+            targetPath: picked.targetPath,
+            overwrite: true,
+            expectedVersion: doc.version,
+            edits: dirty.map(item => ({ id: item.id, text: item.text })),
+          });
+          setSaveAs(null);
+          setNotice(translate('status.savedAs', { path: result.target }));
+        } catch (failure) {
+          if (failure.code === 'dialog-unavailable' || failure.code === 'dialog-timeout') {
+            setSaveAs({ path: copySuggestion(target.path), error: null });
+          }
+          setError(failure);
+        } finally {
+          setBusy(false);
+        }
+      }, [doc, dirty, target]);
 
       const submitSaveAs = useCallback(async () => {
         if (!doc || !target || saveAs === null) return;
@@ -468,7 +509,7 @@ window.__ModuleLoader__.load({
           h('div', { style: styles.actions },
             h('button', { type: 'button', style: styles.button, disabled: busy, onClick: () => { void load(); } },
               translate('action.refresh')),
-            h('button', { type: 'button', style: styles.button, disabled: busy || !doc, onClick: openSaveAs },
+            h('button', { type: 'button', style: styles.button, disabled: busy || !doc, onClick: () => { void pickSavePath(); } },
               translate('action.saveAs')),
             h('button', { type: 'button', style: styles.primary, disabled: busy || dirty.length === 0, onClick: () => { void save(); } },
               translate('action.save')))),

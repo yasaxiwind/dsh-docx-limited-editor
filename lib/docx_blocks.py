@@ -388,7 +388,7 @@ def cmd_save_as(source_path):
     if os.path.normcase(os.path.abspath(target)) == os.path.normcase(os.path.abspath(source_path)):
         print(json.dumps(error_payload('same-path', 'the save-as target is the source document')))
         return 2
-    if os.path.exists(target):
+    if os.path.exists(target) and payload.get('overwrite') is not True:
         print(json.dumps(error_payload('target-exists', 'the target file already exists')))
         return 6
     if not os.path.isdir(os.path.dirname(os.path.abspath(target))):

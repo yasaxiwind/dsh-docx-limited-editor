@@ -7,8 +7,9 @@ All notable changes to this project are recorded here. Versions follow semver.
 ### Added
 
 - **Save as**: a new toolbar action writes the current edits to a new `.docx`
-  (suggested sibling `<name> (副本).docx`, path editable, existing files never
-  overwritten) and leaves the original document untouched.
+  and leaves the original document untouched. On Windows it opens the native
+  Explorer save dialog (folder + name, overwrite confirmation); when that is
+  unavailable it falls back to an editable path field.
 - Clear a paragraph or table cell by deleting all of its text: the paragraph
   element, its style and every following paragraph stay, and the block
   re-opens as an empty (read-only) paragraph instead of leaving stale runs.

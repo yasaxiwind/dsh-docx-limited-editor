@@ -305,6 +305,94 @@ function resolveCopyPath(source, requested) {
   return absolute;
 }
 
+/** PowerShell script that shows a native Save As dialog and prints the choice. */
+const SAVE_DIALOG_SCRIPT = `
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.SaveFileDialog
+$dialog.Title = $env:DOCX_EDITOR_TITLE
+$dialog.Filter = 'Word documents (*.docx)|*.docx'
+$dialog.DefaultExt = 'docx'
+$dialog.AddExtension = $true
+$dialog.OverwritePrompt = $true
+$dialog.ShowHelp = $false
+if ($env:DOCX_EDITOR_INITIAL_DIR) { $dialog.InitialDirectory = $env:DOCX_EDITOR_INITIAL_DIR }
+if ($env:DOCX_EDITOR_NAME) { $dialog.FileName = $env:DOCX_EDITOR_NAME }
+$result = $dialog.ShowDialog()
+if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.WriteLine($dialog.FileName) }
+`;
+
+const MAX_DIALOG_MS = 10 * 60 * 1000;
+
+/**
+ * Open the Windows Save As dialog; resolves to the chosen path, or null when
+ * the user cancels.
+ * @param {string} initialDirectory - folder shown first.
+ * @param {string} suggestedName - default file name.
+ * @param {string} title - dialog title.
+ */
+function showSaveDialog(initialDirectory, suggestedName, title) {
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawn('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', SAVE_DIALOG_SCRIPT], {
+        env: {
+          ...process.env,
+          DOCX_EDITOR_INITIAL_DIR: initialDirectory,
+          DOCX_EDITOR_NAME: suggestedName,
+          DOCX_EDITOR_TITLE: title,
+        },
+        windowsHide: false,
+      });
+    } catch (error) {
+      reject(new RequestError(500, 'dialog-unavailable', `cannot start the save dialog: ${error.message}`));
+      return;
+    }
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new RequestError(504, 'dialog-timeout', 'the save dialog did not close in time'));
+    }, MAX_DIALOG_MS);
+    child.on('error', error => {
+      clearTimeout(timer);
+      reject(new RequestError(500, 'dialog-unavailable', `cannot open the save dialog: ${error.message}`));
+    });
+    child.on('close', code => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        const detail = stderr.trim().split(/\r?\n/u).filter(Boolean).slice(-1)[0] || `exit code ${code}`;
+        reject(new RequestError(500, 'dialog-unavailable', `cannot open the save dialog: ${detail}`));
+        return;
+      }
+      const line = stdout.split(/\r?\n/u).map(value => value.trim()).filter(Boolean).pop();
+      resolve(line ?? null);
+    });
+  });
+}
+
+async function handlePickSavePath(ctx, body) {
+  if (process.platform !== 'win32') {
+    throw new RequestError(501, 'dialog-unavailable', 'the native save dialog is only available on Windows');
+  }
+  const source = await resolveDocument(ctx, body);
+  const rawName = typeof body.suggestedName === 'string' ? body.suggestedName.trim() : '';
+  const suggestedName = rawName !== ''
+    ? path.basename(rawName)
+    : `${path.basename(source, path.extname(source))} (copy).docx`;
+  const title = typeof body.title === 'string' && body.title.trim() !== ''
+    ? body.title.trim().slice(0, 80)
+    : 'Save a copy';
+  const chosen = await showSaveDialog(path.dirname(source), suggestedName, title);
+  if (chosen === null) return { ok: true, canceled: true };
+  return { ok: true, targetPath: resolveCopyPath(source, chosen) };
+}
+
 async function handleSave(ctx, body) {
   const target = await resolveDocument(ctx, body);
   const expected = requireString(body.expectedVersion, 'expectedVersion');
@@ -331,7 +419,9 @@ async function handleSaveAs(ctx, body) {
   }
   try {
     await fs.stat(target);
-    throw new RequestError(409, 'target-exists', 'the target file already exists');
+    if (body.overwrite !== true) {
+      throw new RequestError(409, 'target-exists', 'the target file already exists');
+    }
   } catch (error) {
     if (error instanceof RequestError) throw error;
   }
@@ -345,7 +435,11 @@ async function handleSaveAs(ctx, body) {
     throw new RequestError(400, 'target-missing', 'the target directory does not exist');
   }
   const edits = sanitizeEdits(body.edits);
-  const result = await runPython('save-as', source, JSON.stringify({ target, edits }));
+  const result = await runPython('save-as', source, JSON.stringify({
+    target,
+    edits,
+    overwrite: body.overwrite === true,
+  }));
   return {
     ok: true,
     target: result.target ?? target,
@@ -372,7 +466,8 @@ function createHandler(ctx) {
       const action = pathname === `${API_PREFIX}/read` ? 'read'
         : pathname === `${API_PREFIX}/save` ? 'save'
           : pathname === `${API_PREFIX}/save-as` ? 'save-as'
-            : undefined;
+            : pathname === `${API_PREFIX}/pick-save-path` ? 'pick-save-path'
+              : undefined;
       if (action === undefined) {
         sendJson(res, 404, { ok: false, error: { code: 'not-found', message: 'unknown action' } });
         return;
@@ -380,7 +475,8 @@ function createHandler(ctx) {
       const body = await readJsonBody(req);
       const result = action === 'read' ? await handleRead(ctx, body)
         : action === 'save-as' ? await handleSaveAs(ctx, body)
-          : await handleSave(ctx, body);
+          : action === 'pick-save-path' ? await handlePickSavePath(ctx, body)
+            : await handleSave(ctx, body);
       sendJson(res, 200, result);
     } catch (error) {
       const status = error instanceof RequestError ? error.status : 500;

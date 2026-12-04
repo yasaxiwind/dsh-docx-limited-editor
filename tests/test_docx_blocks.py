@@ -358,6 +358,18 @@ def test_save_as_refuses_an_existing_target(sample_doc, tmp_path):
     assert target.read_bytes() == b'existing'
 
 
+def test_save_as_overwrites_only_when_explicitly_allowed(sample_doc, tmp_path):
+    target = tmp_path / 'overwrite.docx'
+    target.write_bytes(b'existing')
+    code, result = run_cli('save-as', sample_doc, json.dumps({
+        'target': str(target),
+        'edits': [],
+        'overwrite': True,
+    }))
+    assert code == 0 and result['ok'] is True
+    assert Document(str(target)).paragraphs[1].text == 'Revenue reached 42 million.'
+
+
 def test_save_as_refuses_the_source_path(sample_doc):
     code, result = run_cli('save-as', sample_doc, json.dumps({'target': str(sample_doc), 'edits': []}))
     assert code == 2

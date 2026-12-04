@@ -31,10 +31,12 @@ English | [中文](#中文)
   the paragraph element, its style and any following paragraphs stay, and the
   block re-opens as an empty (read-only) paragraph.
 - **Save as** writes the current edits to a new `.docx` while leaving the
-  original untouched: the panel suggests a sibling `<name> (副本).docx`, the
-  path can be edited (relative to the document folder or absolute), and an
-  existing file is never overwritten. The open document keeps its unsaved
-  changes so they can still be saved back to the original.
+  original untouched. On Windows it opens the native Explorer save dialog
+  (suggested `<name> (副本).docx`, you choose folder and name, overwrite is
+  confirmed by the dialog); if the dialog is unavailable the panel falls back
+  to an inline path field (relative to the document folder or absolute). The
+  open document keeps its unsaved changes so they can still be saved back to
+  the original.
 - Saves with a content hash version guard: if the file changed on disk, the save
   reports a conflict instead of overwriting.
 - Writes atomically (temporary file in the same directory, then `os.replace`)
