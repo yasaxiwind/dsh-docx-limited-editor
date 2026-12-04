@@ -14,7 +14,8 @@ test('keeps a relative path inside the workspace', () => {
 });
 
 test('accepts a backslash relative path', () => {
-  assert.equal(resolveTarget(cwd, 'docs\\report.docx'), path.resolve(cwd, 'docs\\report.docx'));
+  const expected = path.resolve(cwd, ...'docs\\report.docx'.split('\\'));
+  assert.equal(resolveTarget(cwd, 'docs\\report.docx'), expected);
 });
 
 test('refuses a relative escape', () => {
