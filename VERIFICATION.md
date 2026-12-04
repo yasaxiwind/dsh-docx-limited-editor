@@ -1,14 +1,15 @@
-# Verification — 0.1.0
+# Verification — 0.2.0
 
-Host: DSH `0.2.2-rc.5` (Web GUI, Windows). Date: 2026-11-29.
+Host: DSH `0.2.2-rc.5` (Web GUI, Windows). Date: 2026-12-04.
 
 ## Automated
 
 | Check | Command | Result |
 |---|---|---|
-| Python contract suite | `node scripts/run-tests.mjs` (interpreter with `pytest` + `python-docx`) | 25 passed |
-| Package verification | `node scripts/verify-package.mjs` | ok — 14 packed files, version 0.1.0 |
-| Tarball contents | `pnpm pack` / `npm pack --dry-run --json` | matches the allowlist; no tests, virtualenv, caches or tarballs |
+| Python contract suite | `pytest tests -p no:cacheprovider` (dev virtualenv, pytest 9.2.0, python-docx) | 43 passed |
+| Host route tests | `node --test tests/host/*.test.mjs` | 6 passed |
+| Package verification | `node scripts/verify-package.mjs` | ok — 14 packed files, version 0.2.0 |
+| Tarball contents | `npm pack --dry-run --json` | matches the allowlist; no tests, virtualenv, caches or tarballs |
 | JSON encoding | BOM scan over packed files and release documents | no BOM |
 | Secret/local-path scan | `scripts/verify-package.mjs` patterns | no matches |
 
@@ -17,22 +18,27 @@ release.
 
 ## Manual, in the real Web GUI
 
-- Opening a `.docx` from the Sidebar file tree shows the `DOCX restricted editor`
-  renderer with `Paragraph`/`Table` labels, Word style names and localized
-  refusal reasons.
-- Editing a paragraph and a table cell and choosing **Save** writes the document;
-  the panel lists the per-block before/after changes and the file on disk reads
-  back with the same text.
-- Paragraph styles and run formatting survive an edit (`Heading 1`/`Heading 2`
-  stay in place, the bold run of a mixed paragraph is untouched because that
-  paragraph is read-only).
-- Editing a read-only block is refused (`refused`), an unknown block id returns
-  `stale-block`, and a file changed on disk between read and save returns
-  `conflict` (HTTP 409) instead of overwriting.
-- Unauthenticated requests to the Host actions return 401; a path outside the
-  session workspace returns 403.
+- A `.docx` opened by its absolute path outside the Session workspace is
+  accepted, marked **Outside workspace** / 工作区外 and saved back in place;
+  relative paths stay confined to the workspace and a relative `..` escape is
+  still refused.
+- A paragraph mixing 宋体, Times New Roman, English text and a superscript `[1]`
+  citation is editable; saving keeps every run's font, the superscript and the
+  red bold phrase untouched.
+- Deleting all the text of a paragraph leaves the paragraph element, its style
+  and every following paragraph in place; reopening shows an empty (read-only)
+  paragraph.
+- **Save as** opens the native Explorer save dialog (folder, name, overwrite
+  confirmation) and writes a copy without touching the original; when the dialog
+  is unavailable the inline path field is used instead.
+- Read-only blocks are still refused with a localized reason, an unknown block
+  id returns `stale-block`, a file changed between read and save returns
+  `conflict` (HTTP 409), unauthenticated requests return 401 and a workspace
+  escape returns 403.
 - Switching the app language to English and back re-renders the panel in both
   languages without a reload.
+
+## Earlier records
 
 ## Publish record (0.1.0)
 

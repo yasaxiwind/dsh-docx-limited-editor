@@ -1,6 +1,6 @@
 {
   "name": "dsh-docx-limited-editor",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": false,
   "type": "module",
   "description": "Restricted DOCX text editor for the DSH right sidebar: edit paragraph and table-cell text, refuse structural changes, save with a diff and an atomic write.",
