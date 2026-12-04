@@ -31,7 +31,9 @@ from lxml import etree
 from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.table import _Cell
+from docx.table import Table, _Cell
+from docx.text.paragraph import Paragraph
+from docx.text.run import Run
 
 # Stable reason codes; the client owns their localized text.
 REASON_TRACKED_CHANGES = 'tracked-changes'
@@ -184,6 +186,202 @@ def iter_blocks(doc):
                     }
 
 
+ALIGNMENT_NAMES = ('left', 'center', 'right', 'justify', 'distribute', 'justify-low', 'thai-justify')
+
+
+def _pt(value, default=0.0):
+    try:
+        return round(value.pt, 2)
+    except Exception:
+        return default
+
+
+def _alignment_name(value):
+    if value is None:
+        return None
+    try:
+        index = int(value)
+    except (TypeError, ValueError):
+        return None
+    return ALIGNMENT_NAMES[index] if 0 <= index < len(ALIGNMENT_NAMES) else None
+
+
+def _line_height(value):
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return round(float(value), 2)
+    return _pt(value, 1.5)
+
+
+def _paragraph_runs(paragraph):
+    """Every run shown in the paragraph, including runs inside hyperlinks."""
+    return [Run(element, paragraph) for element in paragraph._p.xpath('.//w:r')]
+
+
+def _run_layout(run, base):
+    """Display formatting of one run for the page view."""
+    rpr = run._r.find(qn('w:rPr'))
+    east_asia = None
+    if rpr is not None:
+        fonts = rpr.find(qn('w:rFonts'))
+        if fonts is not None:
+            east_asia = fonts.get(qn('w:eastAsia'))
+    color = None
+    try:
+        rgb = run.font.color.rgb if run.font.color is not None else None
+        if rgb is not None:
+            color = '#%02X%02X%02X' % (rgb[0], rgb[1], rgb[2])
+    except Exception:
+        color = None
+    size = run.font.size
+    bold = run.font.bold
+    italic = run.font.italic
+    underline = run.font.underline
+    strike = run.font.strike
+    name = run.font.name or base.get('font')
+    east_asia = east_asia or base.get('fontEastAsia')
+    return {
+        'text': run.text,
+        'bold': bool(bold) if bold is not None else bool(base.get('bold')),
+        'italic': bool(italic) if italic is not None else bool(base.get('italic')),
+        'underline': bool(underline),
+        'strike': bool(strike),
+        'sizePt': _pt(size) if size is not None else base.get('sizePt'),
+        'color': color,
+        'font': name,
+        'fontEastAsia': east_asia,
+        'vertAlign': vertical_align(run._r),
+    }
+
+
+def _style_font(paragraph):
+    """Font defaults inherited from the paragraph style."""
+    try:
+        font = paragraph.style.font
+    except Exception:
+        return {}
+    east_asia = None
+    try:
+        rpr = paragraph.style.element.rPr
+        if rpr is not None:
+            fonts = rpr.find(qn('w:rFonts'))
+            if fonts is not None:
+                east_asia = fonts.get(qn('w:eastAsia'))
+    except Exception:
+        east_asia = None
+    size = font.size
+    return {
+        'bold': bool(font.bold),
+        'italic': bool(font.italic),
+        'sizePt': None if size is None else _pt(size),
+        'font': font.name,
+        'fontEastAsia': east_asia,
+    }
+
+
+def _layout_paragraph(paragraph, entry):
+    fmt = paragraph.paragraph_format
+    element = paragraph._p
+    style_fmt = getattr(paragraph.style, 'paragraph_format', None)
+    base = _style_font(paragraph)
+
+    def inherit(value, name, default=None):
+        if value is not None:
+            return value
+        return getattr(style_fmt, name, default) if style_fmt is not None else default
+
+    left = inherit(fmt.left_indent, 'left_indent')
+    right = inherit(fmt.right_indent, 'right_indent')
+    first = inherit(fmt.first_line_indent, 'first_line_indent')
+    before = inherit(fmt.space_before, 'space_before')
+    after = inherit(fmt.space_after, 'space_after')
+    spacing = inherit(fmt.line_spacing, 'line_spacing')
+    return {
+        'kind': 'paragraph',
+        'id': entry['id'],
+        'reason': entry['reason'],
+        'style': style_name(paragraph),
+        'text': paragraph.text,
+        'align': _alignment_name(paragraph.alignment),
+        'indentLeftPt': _pt(left, 0),
+        'indentRightPt': _pt(right, 0),
+        'firstLinePt': _pt(first, 0),
+        'spaceBeforePt': _pt(before, 0),
+        'spaceAfterPt': _pt(after, 0),
+        'lineHeight': _line_height(spacing),
+        'baseFont': base,
+        'drawing': bool(element.xpath('.//w:drawing | .//w:pict | .//w:object')),
+        'pageBreak': bool(element.xpath('./w:pPr/w:pageBreakBefore')) or bool(element.xpath('.//w:br[@w:type="page"]')),
+        'runs': [_run_layout(run, base) for run in _paragraph_runs(paragraph)],
+    }
+
+
+def _layout_table(table, table_index, entries):
+    rows = []
+    merged = False
+    for tr in table._tbl.tr_lst:
+        cells = []
+        for tc in tr.tc_lst:
+            cell = _Cell(tc, table)
+            span_nodes = tc.xpath('./w:tcPr/w:gridSpan')
+            span = int(span_nodes[0].get(qn('w:val'))) if span_nodes else 1
+            if span > 1:
+                merged = True
+            vmerge_nodes = tc.xpath('./w:tcPr/w:vMerge')
+            vmerge = None
+            if vmerge_nodes:
+                merged = True
+                vmerge = vmerge_nodes[0].get(qn('w:val')) or 'continue'
+            paragraphs = []
+            for paragraph in cell.paragraphs:
+                entry = entries.get(paragraph._p)
+                if entry is not None:
+                    paragraphs.append(_layout_paragraph(paragraph, entry))
+            cells.append({'colSpan': span, 'vMerge': vmerge, 'paragraphs': paragraphs})
+        rows.append({'cells': cells})
+    return {'kind': 'table', 'id': 't:%d' % table_index, 'rows': rows, 'merged': merged}
+
+
+def build_layout(doc):
+    """A display model for the page view, in document order."""
+    entries = {}
+    for entry in iter_blocks(doc):
+        entries[entry['element']] = entry
+    section = doc.sections[0] if doc.sections else None
+    page = {
+        'widthPt': 595.3,
+        'heightPt': 841.9,
+        'marginTopPt': 72,
+        'marginRightPt': 72,
+        'marginBottomPt': 72,
+        'marginLeftPt': 72,
+    }
+    if section is not None:
+        page = {
+            'widthPt': _pt(section.page_width, 595.3) or 595.3,
+            'heightPt': _pt(section.page_height, 841.9) or 841.9,
+            'marginTopPt': _pt(section.top_margin, 72),
+            'marginRightPt': _pt(section.right_margin, 72),
+            'marginBottomPt': _pt(section.bottom_margin, 72),
+            'marginLeftPt': _pt(section.left_margin, 72),
+        }
+    items = []
+    table_index = 0
+    for child in doc.element.body.iterchildren():
+        tag = etree.QName(child).localname
+        if tag == 'p':
+            entry = entries.get(child)
+            if entry is not None:
+                items.append(_layout_paragraph(Paragraph(child, doc), entry))
+        elif tag == 'tbl':
+            items.append(_layout_table(Table(child, doc), table_index, entries))
+            table_index += 1
+        elif tag == 'sdt':
+            items.append({'kind': 'locked', 'id': 'sdt:%d' % len(items), 'reason': 'content-control', 'text': ''})
+    return {'page': page, 'items': items}
+
+
 def cmd_read(path):
     doc = Document(path)
     blocks = []
@@ -210,6 +408,7 @@ def cmd_read(path):
         'ok': True,
         'blocks': blocks,
         'stats': {'total': len(blocks), 'editable': editable, 'locked': len(blocks) - editable},
+        'layout': build_layout(doc),
     }, ensure_ascii=False))
 
 

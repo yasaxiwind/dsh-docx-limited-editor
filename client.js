@@ -14,12 +14,13 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
-    const { useCallback, useEffect, useMemo, useRef, useState } = React;
+    const { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 
     const RENDERER_ID = 'dsh-docx-limited-editor';
     const NS = 'docxLimitedEditor';
     const API = '/docx-edit/api';
     const FILE_PREFIX = 'dsh-resource://file/';
+    const PT_TO_PX = 96 / 72;
 
     const ZH = {
       'renderer.title': 'DOCX 受限编辑',
@@ -38,6 +39,11 @@ window.__ModuleLoader__.load({
       'saveAs.hint': '目标路径：相对文档目录，或绝对路径；已存在的文件不会被覆盖',
       'saveAs.suffix': '副本',
       'saveAs.title': '另存为副本',
+      'mode.text': '文本',
+      'mode.page': '页面',
+      'page.mergedTable': '该表格含合并单元格，页面模式按普通表格近似显示',
+      'page.locked': '该内容在此模式下只读',
+      'page.measure': '正在排版…',
       'error.dialog-unavailable': '无法弹出系统保存对话框，已改为手动输入路径。',
       'error.dialog-timeout': '系统保存对话框超时，已改为手动输入路径。',
       'error.target-exists': '目标文件已存在，请换一个文件名。',
@@ -82,6 +88,11 @@ window.__ModuleLoader__.load({
       'saveAs.hint': 'Target path: relative to the document folder, or absolute; an existing file is never overwritten',
       'saveAs.suffix': 'copy',
       'saveAs.title': 'Save a copy as',
+      'mode.text': 'Text',
+      'mode.page': 'Page',
+      'page.mergedTable': 'This table contains merged cells; the page view approximates it as a plain grid.',
+      'page.locked': 'Read-only in this view',
+      'page.measure': 'Laying out…',
       'error.dialog-unavailable': 'The system save dialog is unavailable; enter the path manually.',
       'error.dialog-timeout': 'The system save dialog timed out; enter the path manually.',
       'error.target-exists': 'The target file already exists; choose another name.',
@@ -260,6 +271,34 @@ window.__ModuleLoader__.load({
       saveAsLabel: { fontSize: 11, opacity: 0.6 },
       saveAsRow: { display: 'flex', flexDirection: 'column', gap: 6 },
       saveAsError: { fontSize: 12, color: '#c0392b' },
+      segmented: {
+        display: 'flex', border: '1px solid rgba(127,127,127,0.35)', borderRadius: 6,
+        overflow: 'hidden', flex: '0 0 auto',
+      },
+      segment: {
+        background: 'transparent', color: 'inherit', border: 0, padding: '3px 10px',
+        fontSize: 12, cursor: 'pointer', opacity: 0.7,
+      },
+      segmentActive: {
+        background: 'rgba(127,127,127,0.2)', color: 'inherit', border: 0, padding: '3px 10px',
+        fontSize: 12, cursor: 'pointer', fontWeight: 600,
+      },
+      pageWrap: {
+        flex: '1 1 auto', minHeight: 0, overflow: 'auto', padding: '16px 8px',
+        background: 'rgba(127,127,127,0.16)', display: 'flex', flexDirection: 'column',
+        alignItems: 'center', gap: 18,
+      },
+      paper: {
+        background: '#ffffff', color: '#111111', boxSizing: 'border-box',
+        boxShadow: '0 2px 12px rgba(0,0,0,0.3)', flex: '0 0 auto',
+      },
+      measure: {
+        position: 'absolute', left: -99999, top: 0, visibility: 'hidden',
+        pointerEvents: 'none', overflow: 'hidden',
+      },
+      pageTable: { borderCollapse: 'collapse', width: '100%', margin: '6pt 0' },
+      pageCell: { border: '1px solid #999999', padding: '4px 6px', verticalAlign: 'top' },
+      pageNote: { fontSize: 11, opacity: 0.6, margin: '2pt 0' },
       loading: { padding: 14, opacity: 0.7 },
       list: {
         flex: '1 1 auto', minHeight: 0, overflow: 'auto', padding: '8px 10px',
@@ -302,6 +341,13 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState(null);
       const [notice, setNotice] = useState(null);
       const [saveAs, setSaveAs] = useState(null);
+      const [mode, setMode] = useState('text');
+      const [editing, setEditing] = useState(null);
+      const [pages, setPages] = useState(null);
+      const measureRef = useRef(null);
+      const pageWrapRef = useRef(null);
+      const [panelWidth, setPanelWidth] = useState(0);
+      const cancelEditRef = useRef(false);
       const [busy, setBusy] = useState(false);
       const [lastDiff, setLastDiff] = useState(null);
 
@@ -325,7 +371,7 @@ window.__ModuleLoader__.load({
         setError(null);
         try {
           const result = await callApi('read', { sessionId: current.sessionId, path: current.path });
-          setDoc({ version: result.version, blocks: result.blocks, stats: result.stats });
+          setDoc({ version: result.version, blocks: result.blocks, stats: result.stats, layout: result.layout ?? null });
           if (loadedKeyRef.current !== currentKeyRef.current) {
             loadedKeyRef.current = currentKeyRef.current;
             setEdits({});
@@ -391,6 +437,7 @@ window.__ModuleLoader__.load({
           setEdits({});
           setLastDiff(Array.isArray(result.changed) ? result.changed : []);
           setNotice(translate('status.saved', { count: result.applied.length }));
+          void load();
         } catch (failure) {
           setError(failure);
         } finally {
@@ -489,6 +536,237 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const pageModel = doc && doc.layout ? doc.layout : null;
+      const pageSize = pageModel ? pageModel.page : null;
+      const contentWidthPx = pageSize
+        ? Math.max(120, (pageSize.widthPt - pageSize.marginLeftPt - pageSize.marginRightPt) * PT_TO_PX)
+        : 0;
+      const pageWidthPx = pageSize ? pageSize.widthPt * PT_TO_PX : 0;
+
+      useEffect(() => {
+        if (mode !== 'page') return undefined;
+        const element = pageWrapRef.current;
+        if (!element) return undefined;
+        const update = () => setPanelWidth(element.clientWidth);
+        update();
+        const observer = new ResizeObserver(update);
+        observer.observe(element);
+        return () => observer.disconnect();
+      }, [mode, pageModel]);
+
+      const pageScale = pageWidthPx > 0 && panelWidth > 0
+        ? Math.min(1, (panelWidth - 20) / pageWidthPx)
+        : 1;
+
+      useLayoutEffect(() => {
+        if (mode !== 'page' || !doc || !doc.layout || editing !== null) return;
+        const container = measureRef.current;
+        const items = doc.layout.items;
+        if (!container) return;
+        const nodes = Array.from(container.children);
+        if (nodes.length !== items.length) return;
+        const containerRect = container.getBoundingClientRect();
+        const tops = nodes.map(node => node.getBoundingClientRect().top - containerRect.top);
+        const heights = items.map((_, index) => {
+          const next = index + 1 < items.length ? tops[index + 1] : containerRect.height;
+          return Math.max(0, next - tops[index]);
+        });
+        const page = doc.layout.page;
+        const usable = Math.max(1, page.heightPt - page.marginTopPt - page.marginBottomPt) * PT_TO_PX * pageScale;
+        const groups = [];
+        let current = [];
+        let used = 0;
+        for (let index = 0; index < items.length; index += 1) {
+          const item = items[index];
+          if (item.pageBreak && current.length > 0) {
+            groups.push(current);
+            current = [];
+            used = 0;
+          }
+          const height = heights[index] || 0;
+          if (current.length > 0 && used + height > usable) {
+            groups.push(current);
+            current = [];
+            used = 0;
+          }
+          current.push(index);
+          used += height;
+        }
+        if (current.length > 0) groups.push(current);
+        setPages(groups);
+      }, [mode, doc, editing, edits, pageScale]);
+
+      const commitEdit = useCallback((id, text) => {
+        setEditing(null);
+        setNotice(null);
+        const block = doc ? doc.blocks.find(item => item.id === id) : null;
+        setEdits(previous => {
+          const next = { ...previous };
+          if (block !== null && text === block.text) delete next[id];
+          else next[id] = text;
+          return next;
+        });
+      }, [doc]);
+
+      function runFamily(run, base) {
+        const cjk = /[\u3400-\u9fff\uf900-\ufaff]/u.test(run.text || '');
+        const latin = run.font || (base && base.font) || 'Times New Roman';
+        const east = run.fontEastAsia || (base && base.fontEastAsia) || '宋体';
+        return cjk ? `${east}, ${latin}, serif` : `${latin}, ${east}, serif`;
+      }
+
+      function runNode(run, base, key) {
+        const decoration = [run.underline ? 'underline' : '', run.strike ? 'line-through' : '']
+          .filter(Boolean).join(' ');
+        return h('span', {
+          key,
+          style: {
+            fontWeight: run.bold ? 700 : 400,
+            fontStyle: run.italic ? 'italic' : 'normal',
+            textDecoration: decoration || 'none',
+            color: run.color || undefined,
+            fontSize: run.sizePt ? `${run.sizePt}pt` : undefined,
+            fontFamily: runFamily(run, base),
+            verticalAlign: run.vertAlign === 'superscript' ? 'super'
+              : run.vertAlign === 'subscript' ? 'sub' : undefined,
+            whiteSpace: 'pre-wrap',
+          },
+        }, run.text === '' ? '\u200b' : run.text);
+      }
+
+      function paragraphStyle(item) {
+        return {
+          margin: 0,
+          marginTop: item.spaceBeforePt ? `${item.spaceBeforePt}pt` : 0,
+          marginBottom: item.spaceAfterPt ? `${item.spaceAfterPt}pt` : 0,
+          marginLeft: item.indentLeftPt ? `${item.indentLeftPt}pt` : 0,
+          marginRight: item.indentRightPt ? `${item.indentRightPt}pt` : 0,
+          textIndent: item.firstLinePt ? `${item.firstLinePt}pt` : undefined,
+          textAlign: item.align || undefined,
+          lineHeight: item.lineHeight || 1.4,
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word',
+          minHeight: item.runs.length === 0 ? '1em' : undefined,
+        };
+      }
+
+      function renderParagraph(item, key, measuring) {
+        const hasEdit = Object.prototype.hasOwnProperty.call(edits, item.id);
+        if (!measuring && editing !== null && editing.id === item.id) {
+          const current = hasEdit ? edits[item.id] : item.text;
+          return h('div', {
+            key,
+            contentEditable: true,
+            suppressContentEditableWarning: true,
+            ref: element => {
+              if (!element || element.dataset.ready === '1') return;
+              element.dataset.ready = '1';
+              element.textContent = current;
+              element.focus();
+              const range = document.createRange();
+              range.selectNodeContents(element);
+              range.collapse(false);
+              const selection = window.getSelection();
+              if (selection) {
+                selection.removeAllRanges();
+                selection.addRange(range);
+              }
+            },
+            style: { ...paragraphStyle(item), outline: '2px solid rgba(64,128,255,0.65)', background: 'rgba(64,128,255,0.06)' },
+            onBlur: event => {
+              const cancelled = cancelEditRef.current;
+              cancelEditRef.current = false;
+              if (!cancelled) commitEdit(item.id, event.currentTarget.innerText.replace(/\r/g, ''));
+            },
+            onKeyDown: event => {
+              if (event.key === 'Enter' && !event.isComposing) {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                cancelEditRef.current = true;
+                event.currentTarget.blur();
+              }
+            },
+          });
+        }
+        const value = hasEdit ? edits[item.id] : item.text;
+        const locked = item.reason !== null;
+        const body = hasEdit
+          ? h('span', {
+            style: {
+              fontFamily: runFamily({
+                text: value,
+                font: item.baseFont && item.baseFont.font,
+                fontEastAsia: item.baseFont && item.baseFont.fontEastAsia,
+              }, item.baseFont),
+              fontSize: item.baseFont && item.baseFont.sizePt ? `${item.baseFont.sizePt}pt` : undefined,
+              background: 'rgba(201,138,0,0.18)',
+              whiteSpace: 'pre-wrap',
+            },
+          }, value)
+          : (item.runs.length > 0
+            ? item.runs.map((run, index) => runNode(run, item.baseFont, index))
+            : (item.text === '' ? '\u00a0' : item.text));
+        return h('div', {
+          key,
+          title: locked ? reasonText(item.reason) : undefined,
+          style: { ...paragraphStyle(item), cursor: locked ? 'default' : 'text' },
+          onClick: locked
+            ? event => { event.stopPropagation(); setNotice(reasonText(item.reason)); }
+            : () => { setEditing({ id: item.id }); },
+        }, body);
+      }
+
+      function renderTable(item, key, measuring) {
+        const rows = item.rows.map((row, rowIndex) => h('tr', { key: rowIndex },
+          row.cells.map((cell, cellIndex) => h('td', {
+            key: cellIndex,
+            colSpan: cell.colSpan > 1 ? cell.colSpan : undefined,
+            style: styles.pageCell,
+          }, cell.paragraphs.length > 0
+            ? cell.paragraphs.map((paragraph, index) => renderParagraph(paragraph, `${paragraph.id}:${index}`, measuring))
+            : '\u00a0'))));
+        return h('div', { key, style: { margin: '6pt 0' } },
+          item.merged ? h('div', { style: styles.pageNote }, translate('page.mergedTable')) : null,
+          h('table', { style: styles.pageTable }, h('tbody', {}, rows)));
+      }
+
+      function renderItem(item, key, measuring) {
+        if (item.kind === 'paragraph') return renderParagraph(item, key, measuring);
+        if (item.kind === 'table') return renderTable(item, key, measuring);
+        return h('div', { key, style: styles.pageNote }, translate('page.locked'));
+      }
+
+      const pageGroups = pages !== null ? pages : (pageModel ? [pageModel.items.map((_, index) => index)] : []);
+      const pageNodes = pageModel ? pageGroups.map((indexes, pageIndex) => h('div', {
+        key: `page:${pageIndex}`,
+        style: {
+          ...styles.paper,
+          width: `${pageSize.widthPt * PT_TO_PX}px`,
+          minHeight: `${pageSize.heightPt * PT_TO_PX}px`,
+          padding: `${pageSize.marginTopPt * PT_TO_PX}px ${pageSize.marginRightPt * PT_TO_PX}px ${pageSize.marginBottomPt * PT_TO_PX}px ${pageSize.marginLeftPt * PT_TO_PX}px`,
+          fontFamily: 'Times New Roman, 宋体, serif',
+          fontSize: '12pt',
+          zoom: pageScale,
+        },
+      }, indexes.map(index => renderItem(pageModel.items[index], `item:${index}`, false)))) : [];
+
+      const measureNode = pageModel && mode === 'page'
+        ? h('div', {
+          ref: measureRef,
+          style: {
+            ...styles.measure,
+            width: `${contentWidthPx}px`,
+            zoom: pageScale,
+            fontFamily: 'Times New Roman, 宋体, serif',
+            fontSize: '12pt',
+          },
+          'aria-hidden': 'true',
+        }, pageModel.items.map((item, index) => renderItem(item, `measure:${index}`, true)))
+        : null;
+
       const diffNodes = (lastDiff || []).map(item => h('div', { key: item.id, style: styles.diffRow },
         h('div', { style: styles.diffLabel }, labelById.get(item.id) || item.id),
         h('div', { style: styles.diffBefore }, item.before === '' ? translate('empty.text') : item.before),
@@ -507,6 +785,17 @@ window.__ModuleLoader__.load({
                 ? translate('status.unsaved', { count: dirty.length })
                 : (doc ? translate('status.noChanges') : translate('status.reading')))),
           h('div', { style: styles.actions },
+            h('div', { style: styles.segmented },
+              h('button', {
+                type: 'button',
+                style: mode === 'text' ? styles.segmentActive : styles.segment,
+                onClick: () => setMode('text'),
+              }, translate('mode.text')),
+              h('button', {
+                type: 'button',
+                style: mode === 'page' ? styles.segmentActive : styles.segment,
+                onClick: () => setMode('page'),
+              }, translate('mode.page'))),
             h('button', { type: 'button', style: styles.button, disabled: busy, onClick: () => { void load(); } },
               translate('action.refresh')),
             h('button', { type: 'button', style: styles.button, disabled: busy || !doc, onClick: () => { void pickSavePath(); } },
@@ -543,7 +832,9 @@ window.__ModuleLoader__.load({
               }, translate('action.saveCopy')))),
           saveAs.error ? h('div', { style: styles.saveAsError }, localizedError(saveAs.error)) : null) : null,
         busy && !doc ? h('div', { style: styles.loading }, translate('status.loading')) : null,
-        doc ? h('div', { style: styles.list }, blockNodes) : null,
+        doc && mode === 'page' && pageModel
+          ? h('div', { ref: pageWrapRef, style: styles.pageWrap }, pageNodes, measureNode)
+          : (doc ? h('div', { style: styles.list }, blockNodes) : null),
         lastDiff && lastDiff.length > 0 ? h('div', { style: styles.diff },
           h('div', { style: styles.diffTitle }, translate('diff.title')),
           diffNodes) : null,

@@ -283,7 +283,7 @@ async function handleRead(ctx, body) {
   if (result.blocks.length > MAX_BLOCKS) {
     throw new RequestError(413, 'too-many-blocks', `the document has more than ${MAX_BLOCKS} text blocks`);
   }
-  return { ok: true, version, blocks: result.blocks, stats: result.stats };
+  return { ok: true, version, blocks: result.blocks, stats: result.stats, layout: result.layout ?? null };
 }
 
 /**

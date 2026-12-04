@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. Versions follow semver.
 
 ### Added
 
+- **Page view** (a second mode beside the text list): renders the document as
+  A4 pages with the section's size and margins, run formatting (fonts, sizes,
+  colours, bold, superscript), paragraph alignment/indents/spacing and tables,
+  splits the content into pages, and lets a paragraph or table cell be clicked
+  and edited inline. Edits flow through the same diff-based write-back and
+  version guard as the text view.
 - **Save as**: a new toolbar action writes the current edits to a new `.docx`
   and leaves the original document untouched. On Windows it opens the native
   Explorer save dialog (folder + name, overwrite confirmation); when that is
