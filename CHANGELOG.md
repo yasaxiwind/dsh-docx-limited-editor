@@ -21,6 +21,12 @@ All notable changes to this project are recorded here. Versions follow semver.
   the rewritten run. Runs that really differ in bold/size/colour are still
   refused, and tracked formatting changes (`w:rPrChange`) are now reported as
   `tracked-changes`.
+- A paragraph with superscript/subscript citation markers (for example
+  `[1]`, `[2]`) is no longer read-only. The markers are kept as their own runs
+  when the paragraph is rewritten, so they stay raised. If an edit changes a
+  marker's text, the save is refused with the localized
+  `error.superscript-changed` message instead of flattening it, and footnote /
+  endnote references are reported as the new `note-reference` reason.
 
 ## 0.1.1 — 2026-11-29
 

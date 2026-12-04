@@ -38,6 +38,7 @@ window.__ModuleLoader__.load({
       'empty.text': '（空）',
       'error.address': '无法解析这个文件的地址',
       'error.conflictHint': '（点击“刷新”载入磁盘上的版本）',
+      'error.superscript-changed': '上标标记被修改，无法保留上标。请保留原标记（如 [1]），或先在 Word 里改。',
       'error.http': '请求失败（HTTP {status}）',
       'error.unknown': '未知文件',
       'reason.tracked-changes': '含修订标记',
@@ -49,6 +50,7 @@ window.__ModuleLoader__.load({
       'reason.line-break': '含换行或制表符',
       'reason.empty-paragraph': '空段落',
       'reason.merged-cell': '合并单元格',
+      'reason.note-reference': '含脚注或尾注引用',
     };
 
     const EN = {
@@ -68,6 +70,7 @@ window.__ModuleLoader__.load({
       'empty.text': '(empty)',
       'error.address': 'Cannot resolve this file address',
       'error.conflictHint': ' (choose Refresh to load the version on disk)',
+      'error.superscript-changed': 'A superscript marker changed, so its formatting cannot be kept. Keep the marker (e.g. [1]) as-is, or change it in Word.',
       'error.http': 'Request failed (HTTP {status})',
       'error.unknown': 'Unknown file',
       'reason.tracked-changes': 'contains tracked changes',
@@ -79,6 +82,7 @@ window.__ModuleLoader__.load({
       'reason.line-break': 'contains a line break or tab',
       'reason.empty-paragraph': 'empty paragraph',
       'reason.merged-cell': 'merged table cell',
+      'reason.note-reference': 'contains a footnote or endnote reference',
     };
 
     /** Set by `apply`; components read the current locale through it. */
@@ -166,6 +170,13 @@ window.__ModuleLoader__.load({
       const key = `reason.${reason}`;
       const text = translate(key);
       return text === key ? reason : text;
+    }
+
+    function localizedError(failure) {
+      if (!failure) return '';
+      const key = `error.${failure.code}`;
+      const text = translate(key);
+      return text === key ? failure.message : text;
     }
 
     const styles = {
@@ -394,7 +405,7 @@ window.__ModuleLoader__.load({
               translate('action.refresh')),
             h('button', { type: 'button', style: styles.primary, disabled: busy || dirty.length === 0, onClick: () => { void save(); } },
               translate('action.save')))),
-        error ? h('div', { style: styles.error }, `${error.message}${conflictHint}`) : null,
+        error ? h('div', { style: styles.error }, `${localizedError(error)}${conflictHint}`) : null,
         notice ? h('div', { style: styles.notice }, notice) : null,
         busy && !doc ? h('div', { style: styles.loading }, translate('status.loading')) : null,
         doc ? h('div', { style: styles.list }, blockNodes) : null,

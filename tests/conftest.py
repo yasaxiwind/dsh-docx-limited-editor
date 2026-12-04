@@ -151,6 +151,24 @@ def add_tracked_formatting(paragraph, text='formatted'):
     run._r.get_or_add_rPr().append(change)
 
 
+def add_run_superscript(paragraph, text):
+    """Append a superscript run, the way Word marks a citation like [1]."""
+    run = paragraph.add_run(text)
+    vert = OxmlElement('w:vertAlign')
+    vert.set(qn('w:val'), 'superscript')
+    run._r.get_or_add_rPr().append(vert)
+    return run
+
+
+def add_footnote_reference(paragraph):
+    """Append a run holding a footnote reference (no editable text)."""
+    run = OxmlElement('w:r')
+    reference = OxmlElement('w:footnoteReference')
+    reference.set(qn('w:id'), '1')
+    run.append(reference)
+    paragraph._p.append(run)
+
+
 @pytest.fixture
 def sample_doc(tmp_path):
     """A document with a heading, plain text, mixed formatting, an empty paragraph and a table."""

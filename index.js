@@ -180,10 +180,11 @@ function runPython(command, filePath, stdinText) {
         return;
       }
       const status = error.code === 'refused' ? 422
-        : error.code === 'stale-block' ? 409
-          : error.code === 'file-locked' ? 423
-            : error.code === 'not-found' ? 404
-              : 500;
+        : error.code === 'superscript-changed' ? 422
+          : error.code === 'stale-block' ? 409
+            : error.code === 'file-locked' ? 423
+              : error.code === 'not-found' ? 404
+                : 500;
       finish(reject, new RequestError(status, typeof error.code === 'string' ? error.code : 'python-error', message));
     });
     child.stdin.end(stdinText ?? '', 'utf8');

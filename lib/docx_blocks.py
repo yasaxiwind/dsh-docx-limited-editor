@@ -19,8 +19,10 @@ Block reasons are stable machine codes (see REASON_* constants); the browser
 half maps them to localized text, so this module carries no display copy.
 """
 
+import copy
 import json
 import os
+import re
 import sys
 import tempfile
 
@@ -41,11 +43,13 @@ REASON_MIXED_FORMATTING = 'mixed-formatting'
 REASON_LINE_BREAK = 'line-break'
 REASON_EMPTY_PARAGRAPH = 'empty-paragraph'
 REASON_MERGED_CELL = 'merged-cell'
+REASON_NOTE_REFERENCE = 'note-reference'
 
 # XPath groups, checked in order; the first match names the reason.
 REFUSE_XPATH = (
     (('.//w:ins', './/w:del', './/w:moveFrom', './/w:moveTo', './/w:rPrChange'), REASON_TRACKED_CHANGES),
     (('.//w:fldSimple', './/w:instrText'), REASON_FIELD),
+    (('.//w:footnoteReference', './/w:endnoteReference'), REASON_NOTE_REFERENCE),
     (('.//w:drawing', './/w:pict', './/w:object'), REASON_DRAWING),
     (('.//w:sdt',), REASON_CONTENT_CONTROL),
     (('.//w:hyperlink',), REASON_HYPERLINK),
@@ -53,15 +57,23 @@ REFUSE_XPATH = (
 
 
 class Refused(Exception):
-    """The block is not editable under the restricted rules."""
+    """The block cannot be edited, or the edit would destroy formatting."""
+
+    def __init__(self, message, code='refused'):
+        super().__init__(message)
+        self.code = code
 
 
-# Run properties that describe proofing metadata rather than what the reader
-# sees. Word writes them per run when a paragraph mixes Chinese and English, so
-# they must not count as "mixed formatting" on their own.
+# Run properties that describe proofing metadata or a vertical shift rather
+# than a conflicting look. Word writes proofing metadata per run when a
+# paragraph mixes Chinese and English; superscript/subscript runs are usually
+# citation markers ("[1]") that are preserved separately when the text is
+# rewritten.
 NON_VISUAL_RPR = frozenset((
-    qn('w:lang'), qn('w:noProof'), qn('w:rPrChange'),
+    qn('w:lang'), qn('w:noProof'), qn('w:rPrChange'), qn('w:vertAlign'),
 ))
+
+VERTICAL_ALIGN_VALUES = ('superscript', 'subscript')
 
 
 def _canonical(element):
@@ -136,6 +148,20 @@ def run_text(run):
     return ''.join(node.text or '' for node in run.xpath('./w:t'))
 
 
+def vertical_align(run):
+    """The run's w:vertAlign value ('superscript', 'subscript') or None."""
+    nodes = run.xpath('./w:rPr/w:vertAlign')
+    if not nodes:
+        return None
+    value = nodes[0].get(qn('w:val'))
+    return value if value in VERTICAL_ALIGN_VALUES else None
+
+
+def special_runs(runs):
+    """Runs that carry superscript/subscript text and must keep their formatting."""
+    return [run for run in runs if vertical_align(run) is not None]
+
+
 def refusal_reason(paragraph_el):
     """A stable reason code when this paragraph cannot be edited, else None."""
     for paths, reason in REFUSE_XPATH:
@@ -147,6 +173,9 @@ def refusal_reason(paragraph_el):
         return REASON_EMPTY_PARAGRAPH
     if not formatting_is_uniform(runs):
         return REASON_MIXED_FORMATTING
+    for run in special_runs(runs):
+        if run_text(run) == '':
+            return REASON_MIXED_FORMATTING
     for run in runs:
         if run.xpath('.//w:br') or run.xpath('.//w:tab'):
             return REASON_LINE_BREAK
@@ -256,28 +285,94 @@ def _merge_fonts_into(rpr, fonts):
         rfonts.set(qn('w:' + name), value)
 
 
+def _text_node(text):
+    node = OxmlElement('w:t')
+    node.text = text
+    node.set(qn('xml:space'), 'preserve')
+    return node
+
+
+def _new_run(rpr, fonts, text):
+    """A new run carrying a copy of `rpr` with the merged font attributes."""
+    run = OxmlElement('w:r')
+    copied = copy.deepcopy(rpr) if rpr is not None else OxmlElement('w:rPr')
+    if fonts:
+        _merge_fonts_into(copied, fonts)
+    if len(copied) > 0:
+        run.append(copied)
+    run.append(_text_node(text))
+    return run
+
+
+def _marker_run(run, text):
+    """A copy of a superscript/subscript run whose text is `text`."""
+    clone = copy.deepcopy(run)
+    for node in clone.xpath('./w:t'):
+        clone.remove(node)
+    clone.append(_text_node(text))
+    return clone
+
+
+def _whole_marker(text, start, token):
+    """Reject a token glued to ASCII letters/digits, e.g. '[1]' inside '[10]'."""
+    end = start + len(token)
+    before = text[start - 1] if start > 0 else ''
+    after = text[end] if end < len(text) else ''
+    return not (before and re.match(r'[0-9A-Za-z]', before)) and not (after and re.match(r'[0-9A-Za-z]', after))
+
+
 def apply_edit(paragraph_el, text):
     runs = direct_runs(paragraph_el)
     if not runs:
         raise Refused('empty paragraph')
-    fonts = merged_fonts(runs)
+    markers = special_runs(runs)
+    if not markers:
+        fonts = merged_fonts(runs)
+        if fonts is None:
+            raise Refused('conflicting run fonts')
+        first = runs[0]
+        rpr = first.find(qn('w:rPr'))
+        if rpr is None:
+            rpr = OxmlElement('w:rPr')
+            first.insert(0, rpr)
+        if fonts:
+            _merge_fonts_into(rpr, fonts)
+        for node in first.xpath('./w:t'):
+            first.remove(node)
+        first.append(_text_node(text))
+        for run in runs[1:]:
+            run.getparent().remove(run)
+        return
+
+    base_runs = [run for run in runs if vertical_align(run) is None]
+    fonts = merged_fonts(base_runs or runs)
     if fonts is None:
         raise Refused('conflicting run fonts')
-    first = runs[0]
-    rpr = first.find(qn('w:rPr'))
-    if rpr is None:
-        rpr = OxmlElement('w:rPr')
-        first.insert(0, rpr)
-    if fonts:
-        _merge_fonts_into(rpr, fonts)
-    for node in first.xpath('./w:t'):
-        first.remove(node)
-    node = OxmlElement('w:t')
-    node.text = text
-    node.set(qn('xml:space'), 'preserve')
-    first.append(node)
-    for run in runs[1:]:
-        run.getparent().remove(run)
+    base_rpr = (base_runs or runs)[0].find(qn('w:rPr'))
+
+    rebuilt = []
+    cursor = 0
+    for marker in markers:
+        token = run_text(marker)
+        if token == '':
+            raise Refused('a superscript marker has no text', 'superscript-changed')
+        index = text.find(token, cursor)
+        if index < 0 or not _whole_marker(text, index, token):
+            raise Refused('the superscript marker %r was changed' % token, 'superscript-changed')
+        if index > cursor:
+            rebuilt.append(_new_run(base_rpr, fonts, text[cursor:index]))
+        rebuilt.append(_marker_run(marker, token))
+        cursor = index + len(token)
+    if cursor < len(text):
+        rebuilt.append(_new_run(base_rpr, fonts, text[cursor:]))
+    if ''.join(run_text(run) for run in rebuilt) != text:
+        raise Refused('the superscript markers could not be preserved', 'superscript-changed')
+
+    anchor = runs[0]
+    for run in rebuilt:
+        anchor.addprevious(run)
+    for run in runs:
+        paragraph_el.remove(run)
 
 
 def error_payload(code, message):
@@ -316,7 +411,7 @@ def cmd_save(path):
         try:
             apply_edit(entry['element'], text)
         except Refused as error:
-            print(json.dumps(error_payload('refused', str(error))))
+            print(json.dumps(error_payload(getattr(error, 'code', 'refused'), str(error))))
             return 4
         applied.append(block_id)
         changed.append({'id': block_id, 'before': before, 'after': text})

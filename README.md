@@ -24,6 +24,11 @@ English | [中文](#中文)
   Chinese/English split of fonts (宋体 on the Chinese run, Times New Roman on
   the English run) are not treated as mixed formatting; their font attributes
   are merged when the paragraph is rewritten.
+- Keeps superscript/subscript citation markers (`[1]`, `[2]`) as their own runs
+  when a paragraph is rewritten, so the markers stay raised after the edit. If
+  the edit changes a marker's text itself, the save is refused with an
+  explanation instead of silently flattening it. Footnote and endnote
+  references are reported as `note-reference` and stay read-only.
 - Saves with a content hash version guard: if the file changed on disk, the save
   reports a conflict instead of overwriting.
 - Writes atomically (temporary file in the same directory, then `os.replace`)

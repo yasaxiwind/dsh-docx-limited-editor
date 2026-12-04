@@ -13,10 +13,12 @@ from docx.shared import Pt
 from conftest import (
     PLUGIN_ROOT,
     add_content_control,
+    add_footnote_reference,
     add_hyperlink,
     add_run_fonts,
     add_run_language,
     add_run_no_proof,
+    add_run_superscript,
     add_simple_field,
     add_tracked_formatting,
     add_tracked_insert,
@@ -409,3 +411,67 @@ def test_tracked_formatting_change_is_refused(tmp_path):
     block = block_by_id(payload, 'p:0')
     assert block['editable'] is False
     assert block['reason'] == 'tracked-changes'
+
+
+# ------------------------------------------------------- superscript markers
+
+def _citation_doc(tmp_path):
+    path = tmp_path / 'citation.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph()
+    paragraph.add_run('磁流变阻尼器的响应速度较快')
+    add_run_superscript(paragraph, '[1]')
+    paragraph.add_run('，且可实时调节阻尼力')
+    add_run_superscript(paragraph, '[2]')
+    paragraph.add_run('。')
+    doc.save(str(path))
+    return path
+
+
+def test_superscript_markers_keep_a_paragraph_editable(tmp_path):
+    path = _citation_doc(tmp_path)
+    code, payload = run_cli('read', path)
+    assert code == 0
+    block = block_by_id(payload, 'p:0')
+    assert block['editable'] is True
+    assert block['reason'] is None
+    assert block['text'] == '磁流变阻尼器的响应速度较快[1]，且可实时调节阻尼力[2]。'
+
+
+def test_save_preserves_superscript_markers(tmp_path):
+    path = _citation_doc(tmp_path)
+    text = '磁流变阻尼器的响应速度很快[1]，且能实时调节阻尼力[2]。'
+    code, result = save_edits(path, [{'id': 'p:0', 'text': text}])
+    assert code == 0
+    assert result['ok'] is True
+
+    saved = Document(str(path)).paragraphs[0]
+    assert saved.text == text
+    markers = [run for run in saved.runs if docx_blocks.vertical_align(run._r) == 'superscript']
+    assert [run.text for run in markers] == ['[1]', '[2]']
+    assert '' .join(run.text for run in saved.runs) == text
+
+
+def test_save_refuses_when_a_superscript_marker_changes(tmp_path):
+    path = _citation_doc(tmp_path)
+    before = path.read_bytes()
+    text = '磁流变阻尼器的响应速度很快[9]，且能实时调节阻尼力[2]。'
+    code, result = save_edits(path, [{'id': 'p:0', 'text': text}])
+    assert code == 4
+    assert result['error']['code'] == 'superscript-changed'
+    assert path.read_bytes() == before
+
+
+def test_footnote_reference_paragraph_is_locked(tmp_path):
+    path = tmp_path / 'footnote.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph()
+    paragraph.add_run('正文带脚注')
+    add_footnote_reference(paragraph)
+    doc.save(str(path))
+
+    code, payload = run_cli('read', path)
+    assert code == 0
+    block = block_by_id(payload, 'p:0')
+    assert block['editable'] is False
+    assert block['reason'] == 'note-reference'
