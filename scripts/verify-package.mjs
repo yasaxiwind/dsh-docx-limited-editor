@@ -123,12 +123,17 @@ const ALLOWED = new Set([
   'LICENSE',
   'CHANGELOG.md',
   'SECURITY.md',
+  'THIRD-PARTY-NOTICES.md',
   'icon.svg',
   'lib/docx_blocks.py',
   'locale/en.json',
   'locale/zh.json',
   'docs/DETAIL.md',
   'market/index.json',
+  'vendor/docx-preview.min.js',
+  'vendor/jszip.min.js',
+  'vendor/LICENSE-docx-preview.txt',
+  'vendor/LICENSE-jszip.txt',
 ]);
 
 function expand(entry) {

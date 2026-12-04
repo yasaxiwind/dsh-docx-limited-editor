@@ -448,9 +448,56 @@ async function handleSaveAs(ctx, body) {
   };
 }
 
+const VENDOR_FILES = new Set(['jszip.min.js', 'docx-preview.min.js']);
+
+/** Serve one allow-listed browser library for the page view. */
+async function serveVendor(res, name) {
+  if (!VENDOR_FILES.has(name)) {
+    res.writeHead(404, { 'cache-control': 'no-store' });
+    res.end();
+    return;
+  }
+  try {
+    const data = await fs.readFile(path.join(HERE, 'vendor', name));
+    res.writeHead(200, {
+      'content-type': 'text/javascript; charset=utf-8',
+      'content-length': String(data.length),
+      'cache-control': 'public, max-age=3600',
+    });
+    res.end(data);
+  } catch {
+    res.writeHead(404, { 'cache-control': 'no-store' });
+    res.end();
+  }
+}
+
+/** Return the current document bytes for the in-page renderer. */
+async function handleBytes(ctx, res, body) {
+  const target = await resolveDocument(ctx, body);
+  const data = await fs.readFile(target);
+  const version = `sha256:${createHash('sha256').update(data).digest('hex')}`;
+  res.writeHead(200, {
+    'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'content-length': String(data.length),
+    'x-docx-version': version,
+    'cache-control': 'no-store',
+  });
+  res.end(data);
+}
+
 function createHandler(ctx) {
   return async (req, res) => {
     try {
+      const pathname = new URL(req.url ?? '/', 'http://dsh.internal').pathname;
+      if (pathname.startsWith(`${API_PREFIX}/vendor/`)) {
+        if (req.method !== 'GET') {
+          res.writeHead(405, { allow: 'GET', 'cache-control': 'no-store' });
+          res.end();
+          return;
+        }
+        await serveVendor(res, pathname.slice(`${API_PREFIX}/vendor/`.length));
+        return;
+      }
       const rejection = ctx.connection.requestRejection(req);
       if (rejection !== undefined) {
         res.writeHead(rejection, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
@@ -462,17 +509,21 @@ function createHandler(ctx) {
         res.end();
         return;
       }
-      const pathname = new URL(req.url ?? '/', 'http://dsh.internal').pathname;
       const action = pathname === `${API_PREFIX}/read` ? 'read'
         : pathname === `${API_PREFIX}/save` ? 'save'
           : pathname === `${API_PREFIX}/save-as` ? 'save-as'
             : pathname === `${API_PREFIX}/pick-save-path` ? 'pick-save-path'
-              : undefined;
+              : pathname === `${API_PREFIX}/bytes` ? 'bytes'
+                : undefined;
       if (action === undefined) {
         sendJson(res, 404, { ok: false, error: { code: 'not-found', message: 'unknown action' } });
         return;
       }
       const body = await readJsonBody(req);
+      if (action === 'bytes') {
+        await handleBytes(ctx, res, body);
+        return;
+      }
       const result = action === 'read' ? await handleRead(ctx, body)
         : action === 'save-as' ? await handleSaveAs(ctx, body)
           : action === 'pick-save-path' ? await handlePickSavePath(ctx, body)

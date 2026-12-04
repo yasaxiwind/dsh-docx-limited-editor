@@ -31,14 +31,21 @@ English | [中文](#中文)
   the paragraph element, its style and any following paragraphs stay, and the
   block re-opens as an empty (read-only) paragraph.
 - Two views share one edit model: **Text** lists the blocks as inputs, **Page**
-  renders the document as A4 pages (page size and margins from the section,
-  run fonts/sizes/colours/bold/superscript, alignment, indents, spacing,
-  tables) and clicking a paragraph or table cell turns it into an inline
+  renders the real document (page size and margins, fonts and sizes, colours,
+  bold/italic/underline, superscript, alignment, indents, spacing, tables,
+  images) and clicking a paragraph or table cell turns it into an inline
   editor. Saves go through the same restricted write-back.
-- Page view limits: pagination is measured from the rendered blocks, so it is
-  close to Word's but not identical; images and objects are not drawn; a table
-  with merged cells is approximated as a plain grid; headers, footers and
-  footnotes are not shown.
+- The page view is rendered in the browser by the vendored
+  [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) and
+  [JSZip](https://stuartk.com/jszip) libraries (Apache-2.0 / MIT, see
+  `THIRD-PARTY-NOTICES.md`), served by the plugin's own Host route — no CDN
+  and no network access. The libraries load only when the page view is opened.
+- Page view limits: automatic pagination is measured from the rendered blocks,
+  so it is close to Word's but not identical; a table taller than a page is not
+  split; tracked changes and fields render as their current text; headers and
+  footers appear only when the document carries them. Editing is still
+  text-only: the write-back refuses structural changes exactly as in the
+  text view.
 - **Save as** writes the current edits to a new `.docx` while leaving the
   original untouched. On Windows it opens the native Explorer save dialog
   (suggested `<name> (副本).docx`, you choose folder and name, overwrite is
