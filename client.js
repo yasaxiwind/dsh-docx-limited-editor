@@ -27,6 +27,7 @@ window.__ModuleLoader__.load({
       'action.save': '保存',
       'status.unsaved': '未保存 {count} 处',
       'status.noChanges': '无改动',
+      'status.outsideWorkspace': '工作区外',
       'status.reading': '读取中…',
       'status.loading': '正在解析文档…',
       'status.saved': '已保存 {count} 处修改',
@@ -56,6 +57,7 @@ window.__ModuleLoader__.load({
       'action.save': 'Save',
       'status.unsaved': '{count} unsaved',
       'status.noChanges': 'No changes',
+      'status.outsideWorkspace': 'Outside workspace',
       'status.reading': 'Loading…',
       'status.loading': 'Parsing the document…',
       'status.saved': 'Saved {count} change(s)',
@@ -138,6 +140,11 @@ window.__ModuleLoader__.load({
       return data;
     }
 
+    /** Whether a file path is absolute in either Windows or POSIX spelling. */
+    function isAbsolutePath(value) {
+      return /^[A-Za-z]:[\\/]/u.test(value) || value.startsWith('/');
+    }
+
     function blockLabel(block) {
       if (block.kind === 'cell') {
         return translate('label.cell', {
@@ -171,7 +178,15 @@ window.__ModuleLoader__.load({
         padding: '8px 10px', borderBottom: '1px solid rgba(127,127,127,0.25)', flex: '0 0 auto',
       },
       meta: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 },
-      path: { fontSize: 12, opacity: 0.75, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      path: {
+        display: 'flex', alignItems: 'center', gap: 6, minWidth: 0,
+        fontSize: 12, opacity: 0.75,
+      },
+      pathText: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      badge: {
+        flex: '0 0 auto', fontSize: 10, lineHeight: 1.4, padding: '0 5px',
+        border: '1px solid rgba(127,127,127,0.45)', borderRadius: 4, opacity: 0.85,
+      },
       dirty: { fontSize: 11, color: '#c98a00' },
       clean: { fontSize: 11, opacity: 0.55 },
       actions: { display: 'flex', gap: 6, flex: '0 0 auto' },
@@ -218,6 +233,7 @@ window.__ModuleLoader__.load({
       useLocaleRevision();
       const content = props && props.content;
       const target = useMemo(() => parseAddress(props && props.resourceAddress), [props && props.resourceAddress]);
+      const outside = target !== null && isAbsolutePath(target.path);
       const revision = content && content.kind === 'renderer' ? content.revision : 0;
       const key = target ? `${target.sessionId}\u0000${target.path}` : '';
 
@@ -366,7 +382,9 @@ window.__ModuleLoader__.load({
       return h('div', { style: styles.root },
         h('div', { style: styles.toolbar },
           h('div', { style: styles.meta },
-            h('div', { style: styles.path }, target ? target.path : translate('error.unknown')),
+            h('div', { style: styles.path },
+              outside ? h('span', { style: styles.badge }, translate('status.outsideWorkspace')) : null,
+              h('span', { style: styles.pathText }, target ? target.path : translate('error.unknown'))),
             h('div', { style: dirty.length > 0 ? styles.dirty : styles.clean },
               dirty.length > 0
                 ? translate('status.unsaved', { count: dirty.length })

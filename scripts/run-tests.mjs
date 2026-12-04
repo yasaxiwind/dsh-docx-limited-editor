@@ -8,6 +8,17 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = process.cwd();
+
+const nodeTests = spawnSync(process.execPath, ['--test', 'tests/host/*.test.mjs'], {
+  cwd: root,
+  stdio: 'inherit',
+});
+if (nodeTests.error) {
+  console.error(`run-tests: cannot start node tests: ${nodeTests.error.message}`);
+  process.exit(1);
+}
+if (nodeTests.status !== 0) process.exit(nodeTests.status ?? 1);
+
 const candidates = [
   join(root, '.venv', 'Scripts', 'python.exe'),
   join(root, '.venv', 'bin', 'python'),

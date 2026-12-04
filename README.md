@@ -11,6 +11,9 @@ English | [中文](#中文)
 - Opens `.docx` in the Sidebar's document preview through a dedicated
   **DOCX restricted editor** renderer; the renderer dropdown still offers the
   stock read-only Office preview for layout review.
+- Opens files outside the Session workspace too: when the preview addresses a
+  document by its absolute path, the panel marks it **Outside workspace** and
+  edits it in place. The editor never creates, moves or deletes a file.
 - Lists body paragraphs and table cells (including their Word style name) as
   editable blocks.
 - Refuses, with a stated reason, every block whose text cannot be replaced
@@ -62,7 +65,10 @@ or `dsh plugin add /absolute/path/to/dsh-docx-limited-editor`.
 
 - Host actions are admitted by DSH's own Connection service (Host/Origin fence
   plus the browser session cookie); unauthenticated calls get `401`.
-- Paths must stay inside the current session workspace; escapes get `403`.
+- A relative path must stay inside the Session workspace (`..` escapes get
+  `403`). An absolute path is edited as given, which is how a document outside
+  the workspace opens; only an existing regular `.docx` is accepted, and the
+  editor writes exactly that file back.
 - Request bodies are capped at 4 MiB, documents at 128 MiB, one save at 5000
   edits.
 

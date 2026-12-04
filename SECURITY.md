@@ -19,8 +19,11 @@ you observed. Acknowledgement is attempted within a few days.
 - The plugin does not implement its own authentication. Host actions are admitted
   by DSH's Connection service (Host/Origin fence plus the browser session
   cookie), so an unauthenticated caller receives `401`.
-- File paths must resolve inside the current Session workspace; escapes are
-  rejected with `403`.
+- Relative paths must resolve inside the current Session workspace; escapes are
+  rejected with `403`. Absolute paths are edited as given, which is how the
+  Sidebar opens a document outside the workspace; the action still requires an
+  authenticated browser session and accepts only an existing regular `.docx`.
+  The editor never creates, moves or deletes a file.
 - Request bodies are capped at 4 MiB, documents at 128 MiB, one save at 5000
   edits, and one document read at 5000 blocks.
 - `lib/docx_blocks.py` runs with the privileges of the DSH Host user. It only

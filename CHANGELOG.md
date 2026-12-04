@@ -2,6 +2,15 @@
 
 All notable changes to this project are recorded here. Versions follow semver.
 
+## Unreleased
+
+### Added
+
+- Edit a `.docx` outside the Session workspace: a document the Sidebar opens by
+  its absolute path is accepted and written back in place, and the panel marks
+  it **Outside workspace** / 工作区外. Relative paths stay confined to the
+  workspace, and a relative `..` escape is still refused.
+
 ## 0.1.1 — 2026-11-29
 
 ### Changed

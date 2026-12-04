@@ -204,18 +204,32 @@ async function sessionCwdOf(ctx, sessionId) {
   throw new RequestError(400, 'no-workspace', 'this session has no workspace directory');
 }
 
-/** Resolve a session-relative (or in-workspace absolute) path and fence it. */
-function resolveTarget(cwd, requested) {
+/**
+ * Resolve the document path a renderer asked for.
+ *
+ * A relative path stays inside the Session workspace and a `..` escape is
+ * refused. An absolute path is taken as given: the Sidebar preview can open a
+ * file outside the workspace through a Session-scoped absolute address, and the
+ * editor is expected to edit exactly that file. Either way only an existing
+ * regular `.docx` passes, and the editor never creates, moves or deletes a file.
+ * @param {string} cwd - the Session workspace root.
+ * @param {string} requested - workspace-relative or absolute path from the client.
+ * @returns {string} the absolute path to edit.
+ */
+export function resolveTarget(cwd, requested) {
   const normalized = requested.replace(/\\/g, '/');
-  const absolute = path.isAbsolute(normalized) ? path.resolve(normalized) : path.resolve(cwd, normalized);
+  if (!/\.docx$/iu.test(normalized)) {
+    throw new RequestError(415, 'unsupported-type', 'only .docx files can be edited here');
+  }
+  if (path.isAbsolute(normalized)) {
+    return path.resolve(normalized);
+  }
+  const absolute = path.resolve(cwd, normalized);
   const root = path.resolve(cwd);
   const fold = value => (process.platform === 'win32' ? value.toLowerCase() : value);
   const inside = fold(absolute) === fold(root) || fold(absolute).startsWith(`${fold(root)}${path.sep}`);
   if (!inside) {
-    throw new RequestError(403, 'outside-workspace', 'the file is outside this session workspace');
-  }
-  if (!/\.docx$/iu.test(absolute)) {
-    throw new RequestError(415, 'unsupported-type', 'only .docx files can be edited here');
+    throw new RequestError(403, 'outside-workspace', 'a relative path must stay inside this session workspace');
   }
   return absolute;
 }
