@@ -47,12 +47,22 @@ release.
 | shasum | `16162fe0ca1dbc8b501a6f2f5f42ed4960789d70` |
 | integrity | `sha512-iwda6KVrSDiLwDDichlwN4YzG8pcXQRUa5KaHItYV9e0u3MhHjqJWQkv9Jpg/Uj9KIOW9ilUhCSSLOumY1HfNA==` |
 | Registry tarball | downloaded again: 30,332 bytes, 14 files, SHA-1 matches `dist.shasum` |
-| npmmirror | still reports `0.2.0` immediately after publishing (mirror lag; the catalog refreshes from its npm probe) |
+| npmmirror | reports `0.2.2` after the Release check (it lagged at `0.2.0` for ~10 minutes after publishing) |
 | Install command | `dsh plugin --profile <profile> add dsh-docx-limited-editor@0.2.2` |
 | Repository | https://github.com/yasaxiwind/dsh-docx-limited-editor |
 | Release | https://github.com/yasaxiwind/dsh-docx-limited-editor/releases/tag/v0.2.2 |
 | Release gate | `release:check` green before publishing (58 python + 10 node tests, 14 packed files) |
-| GitHub Actions | recorded after the tag push |
+| GitHub Actions | `CI` and `Release` workflows completed `success` for `8b80313` |
+
+Post-release notes for 0.2.2:
+
+- Release asset `dsh-docx-limited-editor-0.2.2.tgz` (30,332 bytes) was uploaded
+  from the registry download; SHA-256
+  `9c94fd4691ba7b9cd8c094efc744108b7c18bf28e8da27a4a921c03547c87d81` matches the
+  local copy and the registry tarball.
+- npmmirror lagged at `0.2.0` for about ten minutes after publishing, then
+  reported `0.2.2`; mirror lag does not block installation from the npm
+  registry.
 
 ## Earlier records
 
