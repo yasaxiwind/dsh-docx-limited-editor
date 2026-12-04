@@ -237,7 +237,13 @@ def apply_edit(paragraph_el, text):
     if not runs:
         raise Refused('empty paragraph')
     if text == '':
-        raise Refused('empty text is not supported; delete the paragraph in Word')
+        base = [run for run in runs if vertical_align(run) is None]
+        rpr = _rpr_of((base or runs)[0])
+        anchor = runs[0]
+        anchor.addprevious(_new_run(rpr, ''))
+        for run in runs:
+            paragraph_el.remove(run)
+        return
 
     old_text = ''.join(run_text(run) for run in runs)
     spans = []

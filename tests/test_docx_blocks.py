@@ -295,6 +295,34 @@ def test_save_reports_locked_file(sample_doc):
 
 # ------------------------------------------------------------------- argument
 
+def test_save_can_clear_a_paragraph(sample_doc):
+    code, result = save_edits(sample_doc, [{'id': 'p:1', 'text': ''}])
+    assert code == 0 and result['ok'] is True
+    assert result['changed'][0] == {
+        'id': 'p:1',
+        'before': 'Revenue reached 42 million.',
+        'after': '',
+    }
+
+    doc = Document(str(sample_doc))
+    assert len(doc.paragraphs) == 6
+    assert doc.paragraphs[1].text == ''
+    assert doc.paragraphs[1].style.name == 'Normal'
+
+    _, payload = run_cli('read', sample_doc)
+    block = block_by_id(payload, 'p:1')
+    assert block['text'] == ''
+    assert block['reason'] == 'empty-paragraph'
+
+
+def test_save_can_clear_a_table_cell(sample_doc):
+    code, result = save_edits(sample_doc, [{'id': 't:0:1:1:0', 'text': ''}])
+    assert code == 0 and result['ok'] is True
+
+    doc = Document(str(sample_doc))
+    assert doc.tables[0].rows[1].cells[1].text == ''
+
+
 def test_unknown_command_reports_usage(sample_doc):
     code, result = run_cli('frobnicate', sample_doc)
     assert code == 1

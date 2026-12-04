@@ -27,6 +27,9 @@ English | [中文](#中文)
   only the edited characters take the formatting at their position.
 - Keeps superscript/subscript citation markers (`[1]`, `[2]`) raised after an
   edit; renaming a marker (`[1]` → `[9]`) keeps it superscript.
+- Clears a paragraph's or table cell's text when the whole text is deleted:
+  the paragraph element, its style and any following paragraphs stay, and the
+  block re-opens as an empty (read-only) paragraph.
 - Saves with a content hash version guard: if the file changed on disk, the save
   reports a conflict instead of overwriting.
 - Writes atomically (temporary file in the same directory, then `os.replace`)

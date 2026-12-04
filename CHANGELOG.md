@@ -6,6 +6,9 @@ All notable changes to this project are recorded here. Versions follow semver.
 
 ### Added
 
+- Clear a paragraph or table cell by deleting all of its text: the paragraph
+  element, its style and every following paragraph stay, and the block
+  re-opens as an empty (read-only) paragraph instead of leaving stale runs.
 - Edit a `.docx` outside the Session workspace: a document the Sidebar opens by
   its absolute path is accepted and written back in place, and the panel marks
   it **Outside workspace** / 工作区外. Relative paths stay confined to the
