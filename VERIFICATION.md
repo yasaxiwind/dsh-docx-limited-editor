@@ -38,6 +38,24 @@ release.
 - Switching the app language to English and back re-renders the panel in both
   languages without a reload.
 
+## Publish record (0.2.0)
+
+| Check | Value |
+|---|---|
+| npm package | `dsh-docx-limited-editor@0.2.0` |
+| Published | 2026-12-04 19:33 CST (11:33 UTC) |
+| `dist-tags` | `latest: 0.2.0` |
+| shasum | `cc2640c4f84d1745ded4b17fece3b8776ff0d6cc` |
+| integrity | `sha512-zmeqD20V2v0lhNsX7uTH8aIx2jaNb/4y3tHFthPgWTyhPviWmDylpEGSWxGvlNJObNZfHJte+CJ+WrUiZzfOAg==` |
+| Registry tarball | downloaded again: 26,274 bytes, 14 files, SHA-1 matches `dist.shasum` |
+| npmmirror | `registry.npmmirror.com/dsh-docx-limited-editor/latest` reports `0.2.0` |
+| Fresh-profile install | not repeated for 0.2.0: the 0.1.0 install path was verified and this tarball keeps the same 14-file layout; the release gate and registry tarball contents were re-checked |
+| Install command | `dsh plugin --profile <profile> add dsh-docx-limited-editor@0.2.0` |
+| Repository | https://github.com/yasaxiwind/dsh-docx-limited-editor |
+| Release | https://github.com/yasaxiwind/dsh-docx-limited-editor/releases/tag/v0.2.0 |
+| Release gate | `release:check` green before publishing (43 python + 6 node tests, 14 packed files) |
+| GitHub Actions | `CI` and `Release` workflows triggered by tag `v0.2.0` |
+
 ## Earlier records
 
 ## Publish record (0.1.0)
