@@ -25,6 +25,8 @@ you observed. Acknowledgement is attempted within a few days.
   authenticated browser session and accepts only an existing regular `.docx`.
   The editor never creates, moves or deletes any other file; **Save as**
   writes the copy the user chooses and leaves the original untouched.
+- An unknown `sessionId` is rejected with `400` instead of silently resolving
+  relative paths against the default workspace.
 - Request bodies are capped at 4 MiB, documents at 128 MiB, one save at 5000
   edits, and one document read at 5000 blocks.
 - `lib/docx_blocks.py` runs with the privileges of the DSH Host user. It only

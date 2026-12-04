@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 export const name = 'dsh-docx-limited-editor';
 
 /** Routes, sessions for the workspace root, and the shared request admission. */
-export const inject = ['webServer', 'sessions', 'connection'];
+export const inject = ['webServer', 'sessions', 'connection', 'workingDirectory'];
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PYTHON_SCRIPT = path.join(HERE, 'lib', 'docx_blocks.py');
@@ -202,10 +202,13 @@ export function runPython(command, filePath, stdinText) {
 }
 
 /** The Session's authoritative workspace directory. */
-async function sessionCwdOf(ctx, sessionId) {
+export async function sessionCwdOf(ctx, sessionId) {
   const sessions = ctx.get('sessions');
-  const session = sessions?.get?.(sessionId);
-  if (session !== undefined) {
+  if (sessions !== undefined && typeof sessions.get === 'function') {
+    const session = sessions.get(sessionId);
+    if (session === undefined) {
+      throw new RequestError(400, 'unknown-session', 'no session with this id');
+    }
     const workingDirectory = ctx.get('workingDirectory');
     const cwd = workingDirectory?.get?.(session) ?? session.header?.cwd;
     if (typeof cwd === 'string' && cwd !== '') return cwd;
@@ -388,6 +391,11 @@ function showSaveDialog(initialDirectory, suggestedName, title) {
   });
 }
 
+/** Documents with a save in flight; one write per file at a time. */
+const savingDocuments = new Set();
+/** Whether the native Save As dialog is already open. */
+let saveDialogOpen = false;
+
 async function handlePickSavePath(ctx, body) {
   if (process.platform !== 'win32') {
     throw new RequestError(501, 'dialog-unavailable', 'the native save dialog is only available on Windows');
@@ -400,25 +408,41 @@ async function handlePickSavePath(ctx, body) {
   const title = typeof body.title === 'string' && body.title.trim() !== ''
     ? body.title.trim().slice(0, 80)
     : 'Save a copy';
-  const chosen = await showSaveDialog(path.dirname(source), suggestedName, title);
-  if (chosen === null) return { ok: true, canceled: true };
-  return { ok: true, targetPath: resolveCopyPath(source, chosen) };
+  if (saveDialogOpen) {
+    throw new RequestError(409, 'dialog-busy', 'the save dialog is already open');
+  }
+  saveDialogOpen = true;
+  try {
+    const chosen = await showSaveDialog(path.dirname(source), suggestedName, title);
+    if (chosen === null) return { ok: true, canceled: true };
+    return { ok: true, targetPath: resolveCopyPath(source, chosen) };
+  } finally {
+    saveDialogOpen = false;
+  }
 }
 
 async function handleSave(ctx, body) {
   const target = await resolveDocument(ctx, body);
-  const expected = requireString(body.expectedVersion, 'expectedVersion');
-  const current = await versionOf(target);
-  if (current !== expected) {
-    throw new RequestError(409, 'conflict', 'the file changed on disk; reload before saving');
+  if (savingDocuments.has(target)) {
+    throw new RequestError(409, 'save-busy', 'another save is already running for this document');
   }
-  const edits = sanitizeEdits(body.edits);
-  if (edits.length === 0) {
-    return { ok: true, applied: [], changed: [], version: current };
+  savingDocuments.add(target);
+  try {
+    const expected = requireString(body.expectedVersion, 'expectedVersion');
+    const current = await versionOf(target);
+    if (current !== expected) {
+      throw new RequestError(409, 'conflict', 'the file changed on disk; reload before saving');
+    }
+    const edits = sanitizeEdits(body.edits);
+    if (edits.length === 0) {
+      return { ok: true, applied: [], changed: [], version: current };
+    }
+    const result = await runPython('save', target, JSON.stringify({ edits }));
+    const version = await versionOf(target);
+    return { ok: true, applied: result.applied ?? [], changed: result.changed ?? [], version };
+  } finally {
+    savingDocuments.delete(target);
   }
-  const result = await runPython('save', target, JSON.stringify({ edits }));
-  const version = await versionOf(target);
-  return { ok: true, applied: result.applied ?? [], changed: result.changed ?? [], version };
 }
 
 async function handleSaveAs(ctx, body) {

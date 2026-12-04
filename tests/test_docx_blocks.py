@@ -440,6 +440,30 @@ def test_save_reports_locked_file(sample_doc):
     assert result['error']['code'] == 'file-locked'
 
 
+def test_write_atomic_names_the_temporary_file_stage(tmp_path, monkeypatch):
+    def denied(*args, **kwargs):
+        raise PermissionError('denied')
+
+    monkeypatch.setattr(docx_blocks.tempfile, 'mkstemp', denied)
+    with pytest.raises(docx_blocks.WriteFailure) as info:
+        docx_blocks._write_atomic(Document(), tmp_path / 'doc.docx')
+    assert info.value.code == 'write-denied'
+
+
+def test_write_atomic_reports_a_locked_target_and_cleans_up(tmp_path, monkeypatch):
+    path = tmp_path / 'doc.docx'
+    Document().save(str(path))
+
+    def denied(source, target):
+        raise PermissionError('locked')
+
+    monkeypatch.setattr(docx_blocks.os, 'replace', denied)
+    with pytest.raises(docx_blocks.WriteFailure) as info:
+        docx_blocks._write_atomic(Document(), str(path))
+    assert info.value.code == 'file-locked'
+    assert list(tmp_path.glob('.dsh-docx-*')) == []
+
+
 # ------------------------------------------------------------------- argument
 
 def test_save_can_clear_a_paragraph(sample_doc):

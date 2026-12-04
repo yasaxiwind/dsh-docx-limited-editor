@@ -73,6 +73,14 @@ class Refused(Exception):
         self.code = code
 
 
+class WriteFailure(Exception):
+    """A write that failed, with the stage-specific reason code."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 VERTICAL_ALIGN_VALUES = ('superscript', 'subscript')
 
 
@@ -399,25 +407,42 @@ def _apply_edits(doc, edits):
 
 
 def _write_atomic(doc, path):
-    """Write the document through a temporary file in the same directory."""
+    """Write through a temporary file, naming the stage that failed."""
     directory = os.path.dirname(os.path.abspath(path))
-    handle, temporary = tempfile.mkstemp(suffix='.docx', prefix='.dsh-docx-', dir=directory)
+    try:
+        handle, temporary = tempfile.mkstemp(suffix='.docx', prefix='.dsh-docx-', dir=directory)
+    except OSError as error:
+        raise WriteFailure(
+            'write-denied',
+            'cannot create a temporary file in %s: %s' % (directory, error),
+        ) from error
     os.close(handle)
     try:
-        doc.save(temporary)
-        os.replace(temporary, path)
-    except PermissionError:
         try:
-            os.unlink(temporary)
+            doc.save(temporary)
+        except OSError as error:
+            raise WriteFailure(
+                'write-denied',
+                'cannot write the temporary file in %s: %s' % (directory, error),
+            ) from error
+        try:
+            os.replace(temporary, path)
+        except PermissionError as error:
+            raise WriteFailure(
+                'file-locked',
+                'the document is open in another program (Word/WPS) and cannot be replaced',
+            ) from error
+        except OSError as error:
+            raise WriteFailure(
+                'write-failed',
+                'cannot replace the document: %s' % error,
+            ) from error
+    finally:
+        try:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
         except OSError:
             pass
-        raise
-    except Exception:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
 
 
 def cmd_save(path):
@@ -436,12 +461,9 @@ def cmd_save(path):
         return 0
     try:
         _write_atomic(doc, path)
-    except PermissionError:
-        print(json.dumps(error_payload(
-            'file-locked',
-            'the document is open in another program (Word/WPS) and cannot be replaced',
-        )))
-        return 5
+    except WriteFailure as error:
+        print(json.dumps(error_payload(error.code, str(error))))
+        return 5 if error.code == 'file-locked' else 4
     print(json.dumps({'ok': True, 'applied': applied, 'changed': changed}, ensure_ascii=False))
     return 0
 
@@ -473,12 +495,12 @@ def cmd_save_as(source_path):
         return code
     try:
         _write_atomic(doc, target)
-    except PermissionError:
-        print(json.dumps(error_payload(
-            'file-locked',
-            'the target file is open in another program (Word/WPS) and cannot be written',
-        )))
-        return 5
+    except WriteFailure as error:
+        message = error.code == 'file-locked' and (
+            'the target file is open in another program (Word/WPS) and cannot be written'
+        ) or str(error)
+        print(json.dumps(error_payload(error.code, message)))
+        return 5 if error.code == 'file-locked' else 4
     print(json.dumps({'ok': True, 'target': target, 'applied': applied, 'changed': changed}, ensure_ascii=False))
     return 0
 

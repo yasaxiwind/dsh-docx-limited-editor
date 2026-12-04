@@ -39,6 +39,9 @@ English | [中文](#中文)
   to an inline path field (relative to the document folder or absolute). The
   open document keeps its unsaved changes so they can still be saved back to
   the original.
+- Keeps unsaved edits per document when the panel switches files or tabs;
+  returning restores them with a notice. **Ctrl+S** saves from anywhere in the
+  panel, and text typed while a save is in flight stays dirty.
 - Saves with a content hash version guard: if the file changed on disk, the save
   reports a conflict instead of overwriting.
 - Writes atomically (temporary file in the same directory, then `os.replace`)

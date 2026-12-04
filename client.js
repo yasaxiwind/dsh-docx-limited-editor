@@ -35,6 +35,7 @@ window.__ModuleLoader__.load({
       'status.loading': '正在解析文档…',
       'status.saved': '已保存 {count} 处修改',
       'status.savedAs': '已另存为 {path}（原文档未改动）',
+      'status.restored': '已恢复 {count} 处未保存修改',
       'saveAs.hint': '目标路径：相对文档目录，或绝对路径；已存在的文件不会被覆盖',
       'saveAs.suffix': '副本',
       'saveAs.title': '另存为副本',
@@ -43,6 +44,8 @@ window.__ModuleLoader__.load({
       'error.target-exists': '目标文件已存在，请换一个文件名。',
       'error.same-path': '目标路径不能与原文档相同。',
       'error.target-missing': '目标目录不存在。',
+      'error.save-busy': '这个文档正在保存，请稍候。',
+      'error.dialog-busy': '已有一个保存对话框在等待，请先完成它。',
       'diff.title': '本次保存的改动',
       'footer.editable': '可编辑 {editable} / 共 {total} 段 · 只编辑正文与表格文字，样式、编号、图片、页眉页脚不动',
       'label.paragraph': '段落 {n}',
@@ -80,6 +83,7 @@ window.__ModuleLoader__.load({
       'status.loading': 'Parsing the document…',
       'status.saved': 'Saved {count} change(s)',
       'status.savedAs': 'Saved a copy to {path} (the original is unchanged)',
+      'status.restored': 'Restored {count} unsaved change(s)',
       'saveAs.hint': 'Target path: relative to the document folder, or absolute; an existing file is never overwritten',
       'saveAs.suffix': 'copy',
       'saveAs.title': 'Save a copy as',
@@ -88,6 +92,8 @@ window.__ModuleLoader__.load({
       'error.target-exists': 'The target file already exists; choose another name.',
       'error.same-path': 'The target must differ from the source document.',
       'error.target-missing': 'The target directory does not exist.',
+      'error.save-busy': 'A save is already running for this document.',
+      'error.dialog-busy': 'Another save dialog is already open.',
       'diff.title': 'Changes in this save',
       'footer.editable': 'Editable {editable} of {total} blocks · text only; styles, numbering, images, headers and footers are untouched',
       'label.paragraph': 'Paragraph {n}',
@@ -113,6 +119,9 @@ window.__ModuleLoader__.load({
 
     /** Set by `apply`; components read the current locale through it. */
     let locale = null;
+
+    /** Unsaved edits per document address, kept while the panel switches files. */
+    const unsavedByKey = new Map();
 
     /** Re-render once whenever the active locale or the dictionaries change. */
     function useLocaleRevision() {
@@ -253,7 +262,7 @@ window.__ModuleLoader__.load({
         background: 'transparent', color: 'inherit', border: '1px solid currentColor',
         borderRadius: 6, padding: '3px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
       },
-      error: { padding: '6px 10px', fontSize: 12, color: '#c0392b', background: 'rgba(192,57,43,0.08)', flex: '0 0 auto' },
+      error: { padding: '6px 10px', fontSize: 12, color: 'var(--dsw-alias-label-error, #c0392b)', background: 'rgba(192,57,43,0.08)', flex: '0 0 auto' },
       notice: { padding: '6px 10px', fontSize: 12, background: 'rgba(127,127,127,0.12)', flex: '0 0 auto' },
       saveAs: {
         padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6,
@@ -261,7 +270,7 @@ window.__ModuleLoader__.load({
       },
       saveAsLabel: { fontSize: 11, opacity: 0.6 },
       saveAsRow: { display: 'flex', flexDirection: 'column', gap: 6 },
-      saveAsError: { fontSize: 12, color: '#c0392b' },
+      saveAsError: { fontSize: 12, color: 'var(--dsw-alias-label-error, #c0392b)' },
       loading: { padding: 14, opacity: 0.7 },
       list: {
         flex: '1 1 auto', minHeight: 0, overflow: 'auto', padding: '8px 10px',
@@ -287,7 +296,7 @@ window.__ModuleLoader__.load({
       diffTitle: { fontSize: 11, opacity: 0.6, marginBottom: 4 },
       diffRow: { fontSize: 12, marginBottom: 4 },
       diffLabel: { fontSize: 11, opacity: 0.5 },
-      diffBefore: { color: '#c0392b', textDecoration: 'line-through' },
+      diffBefore: { color: 'var(--dsw-alias-label-error, #c0392b)', textDecoration: 'line-through' },
       diffAfter: { color: '#1e8449' },
     };
 
@@ -311,9 +320,9 @@ window.__ModuleLoader__.load({
       contentRef.current = content;
       const targetRef = useRef(target);
       targetRef.current = target;
-      const currentKeyRef = useRef(key);
-      currentKeyRef.current = key;
-      const loadedKeyRef = useRef('');
+      const editsRef = useRef({});
+      editsRef.current = edits;
+      const readSequence = useRef(0);
       const reported = useRef({ revision: -1, ended: false });
 
       const load = useCallback(async () => {
@@ -323,31 +332,48 @@ window.__ModuleLoader__.load({
           setError(new Error(translate('error.address')));
           return;
         }
+        const sequence = readSequence.current + 1;
+        readSequence.current = sequence;
         setBusy(true);
         setError(null);
         try {
           const result = await callApi('read', { sessionId: current.sessionId, path: current.path });
+          if (sequence !== readSequence.current) return;
           setDoc({ version: result.version, blocks: result.blocks, stats: result.stats });
-          if (loadedKeyRef.current !== currentKeyRef.current) {
-            loadedKeyRef.current = currentKeyRef.current;
-            setEdits({});
-            setLastDiff(null);
-            setNotice(null);
-          }
           if (owner && owner.kind === 'renderer' && reported.current.revision !== owner.revision) {
             reported.current = { revision: owner.revision, ended: true };
             owner.loaded(result.version);
           }
         } catch (failure) {
+          if (sequence !== readSequence.current) return;
           setError(failure);
           if (owner && owner.kind === 'renderer' && reported.current.revision !== owner.revision) {
             reported.current = { revision: owner.revision, ended: true };
             owner.failed();
           }
         } finally {
-          setBusy(false);
+          if (sequence === readSequence.current) setBusy(false);
         }
       }, []);
+
+      useEffect(() => {
+        const cached = unsavedByKey.get(key);
+        if (cached === undefined) {
+          setEdits({});
+          setNotice(null);
+        } else {
+          setEdits({ ...cached });
+          setNotice(translate('status.restored', { count: Object.keys(cached).length }));
+        }
+        setLastDiff(null);
+      }, [key]);
+
+      useEffect(() => () => {
+        if (key === '') return;
+        const pending = editsRef.current;
+        if (Object.keys(pending).length > 0) unsavedByKey.set(key, pending);
+        else unsavedByKey.delete(key);
+      }, [key]);
 
       useEffect(() => {
         let cancelled = false;
@@ -384,13 +410,26 @@ window.__ModuleLoader__.load({
             expectedVersion: doc.version,
             edits: dirty.map(item => ({ id: item.id, text: item.text })),
           });
-          const next = new Map(dirty.map(item => [item.id, item.text]));
+          const sent = dirty.map(item => ({ id: item.id, text: item.text }));
+          const sentText = new Map(sent.map(item => [item.id, item.text]));
+          const applied = new Set(Array.isArray(result.applied) ? result.applied : sent.map(item => item.id));
           setDoc(previous => previous === null ? previous : {
             version: result.version,
             stats: previous.stats,
-            blocks: previous.blocks.map(block => (next.has(block.id) ? { ...block, text: next.get(block.id) } : block)),
+            blocks: previous.blocks.map(block => (applied.has(block.id) && sentText.has(block.id)
+              ? { ...block, text: sentText.get(block.id) }
+              : block)),
           });
-          setEdits({});
+          // Only the edits that were actually sent and still match can be cleared;
+          // text typed while the save was in flight stays dirty.
+          setEdits(previous => {
+            const next = { ...previous };
+            for (const item of sent) {
+              if (applied.has(item.id) && next[item.id] === item.text) delete next[item.id];
+            }
+            return next;
+          });
+          unsavedByKey.delete(key);
           setLastDiff(Array.isArray(result.changed) ? result.changed : []);
           setNotice(translate('status.saved', { count: result.applied.length }));
         } catch (failure) {
@@ -398,7 +437,17 @@ window.__ModuleLoader__.load({
         } finally {
           setBusy(false);
         }
-      }, [doc, dirty]);
+      }, [doc, dirty, key]);
+
+      useEffect(() => {
+        const onKeyDown = event => {
+          if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
+          event.preventDefault();
+          if (dirty.length > 0 && !busy) void save();
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+      }, [dirty, busy, save]);
 
       const pickSavePath = useCallback(async () => {
         if (!doc || !target) return;
@@ -576,10 +625,10 @@ window.__ModuleLoader__.load({
           title: () => translate('renderer.title'),
           loading: 'renderer',
         }), 'docx-limited-editor: renderer');
-        ctx.effect(() => ctx.slots.register({
+        ctx.effect(() => ctx.slots.inject('sidebar.right.tab.document', () => ctx.slots.register({
           name: 'sidebar.right.tab.document',
           key: RENDERER_ID,
-        }, EditorBody), 'docx-limited-editor: body');
+        }, EditorBody)), 'docx-limited-editor: body');
       },
     };
   },

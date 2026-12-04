@@ -4,6 +4,14 @@ All notable changes to this project are recorded here. Versions follow semver.
 
 ## Unreleased
 
+### Added
+
+- Unsaved edits are kept per document when the panel switches files or tabs;
+  returning restores them with a notice. **Ctrl+S** saves from anywhere in the
+  panel.
+- Text typed while a save is in flight stays dirty instead of being cleared
+  together with the saved batch.
+
 ### Fixed
 
 - Paragraphs whose runs carry inline comment anchors, mid-paragraph bookmarks,
@@ -16,9 +24,22 @@ All notable changes to this project are recorded here. Versions follow semver.
 - A Python interpreter that exits before reading stdin can no longer crash the
   Host through an unhandled `stdin` EPIPE; the request reports the interpreter
   failure instead.
+- A write that cannot create or write the temporary file reports
+  `write-denied` instead of claiming the document is open; only the final
+  replace reports `file-locked`.
+- An unknown session id is rejected with HTTP 400 instead of silently using the
+  default workspace. A second concurrent save or native save dialog is refused
+  with `save-busy` / `dialog-busy`.
+- A slow read for the previous document can no longer overwrite the panel after
+  switching files (request sequence guard).
 
 ### Changed
 
+- The document body is registered through `ctx.slots.inject`, so it re-registers
+  when the preview plugin remounts; the Host declares `workingDirectory` in its
+  inject list.
+- Error and removed-text colours use the host's `--dsw-alias-label-error` token
+  with the previous colour as fallback.
 - Documentation: the DSH requirement, tarball example, refusal list and the
   "never creates or deletes files" wording now match the 0.2.x behaviour, and
   the unused `mixed-formatting` reason is gone.
