@@ -67,6 +67,16 @@ English | [中文](#中文)
 - UI text is localized through the Client locale service (Chinese and English
   dictionaries ship in the bundle); the rest of the UI keeps its own locale.
 
+## Screenshots
+
+| Text view | Page view |
+|---|---|
+| ![Text view](screenshots/text-view.png) | ![Page view](screenshots/page-view.png) |
+
+| Saved diff | Inline editing |
+|---|---|
+| ![Saved diff](screenshots/text-diff.png) | ![Inline editing](screenshots/page-edit.png) |
+
 ## What it does not do
 
 - No layout editing: styles, numbering, images, table structure, headers,
@@ -147,6 +157,16 @@ development virtualenv are excluded.
 - **工作区外文档**：侧边栏按绝对路径打开文档时，面板标记「工作区外」，保存原地写回；相对路径仍限制在会话工作区内。
 - **不丢未保存修改**：切换文档或标签会保留未保存内容，返回时恢复并提示数量；`Ctrl+S` 随时保存，保存请求进行中继续输入的文字不会随本次保存被清空。
 - **保存安全**：内容哈希版本守卫（磁盘被外部改动返回冲突，不静默覆盖）；同目录临时文件 + 原子替换；文件被 Word/WPS 占用时明确报「文件被占用」，目录不可写时区分报「写入被拒绝」。
+
+### 截图
+
+| 文本视图 | 页面视图 |
+|---|---|
+| ![文本视图](screenshots/text-view.png) | ![页面视图](screenshots/page-view.png) |
+
+| 保存后的 diff | 页面内联编辑 |
+|---|---|
+| ![保存 diff](screenshots/text-diff.png) | ![页面内联编辑](screenshots/page-edit.png) |
 
 ### 只读保护
 
