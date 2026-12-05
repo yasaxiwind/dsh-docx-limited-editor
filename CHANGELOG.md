@@ -30,6 +30,10 @@ All notable changes to this project are recorded here. Versions follow semver.
   table) is taller than the paper instead of clipping it. Split pages keep
   their headers and footers, and only body paragraphs are mapped to editable
   blocks. The reading position survives the re-render after a save.
+- Page splitting now measures the page content box: docx-preview gives the
+  body article an auto bottom margin, which the old calculation subtracted,
+  leaving only a couple of lines per page and pushing tables onto their own
+  page.
 - The page view no longer oscillates between two sizes. Its zoom is computed
   from the document's declared paper width and only recomputed when the panel
   width changes, so a ResizeObserver echo cannot flip the scale.

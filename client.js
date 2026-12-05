@@ -875,10 +875,10 @@ window.__ModuleLoader__.load({
             const paddingTop = parseFloat(style.paddingTop) || 0;
             const paddingBottom = parseFloat(style.paddingBottom) || 0;
             const pageHeight = lengthToPx(section.style.minHeight) || ((792 * 4) / 3);
-            const articleStyle = getComputedStyle(article);
-            const marginTop = parseFloat(articleStyle.marginTop) || 0;
-            const marginBottom = parseFloat(articleStyle.marginBottom) || 0;
-            const available = pageHeight - paddingTop - paddingBottom - marginTop - marginBottom;
+            // docx-preview gives <article> an auto bottom margin that fills the
+            // remaining page; it is not a content margin, so subtracting it
+            // would leave only a few lines per page.
+            const available = pageHeight - paddingTop - paddingBottom;
             if (available <= 0) continue;
             const articleRect = article.getBoundingClientRect();
             const tops = children.map(child => child.getBoundingClientRect().top - articleRect.top);
@@ -908,7 +908,7 @@ window.__ModuleLoader__.load({
               // scope, so the page is allowed to be taller than the paper.
               const boxHeight = Math.max(
                 pageHeight,
-                chunk.height + paddingTop + paddingBottom + marginTop + marginBottom,
+                chunk.height + paddingTop + paddingBottom,
               );
               const clone = section.cloneNode(false);
               clone.style.height = `${boxHeight}px`;
