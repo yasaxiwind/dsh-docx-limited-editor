@@ -685,6 +685,47 @@ window.__ModuleLoader__.load({
           setEdits(next);
         };
 
+        const setTextPreservingFormatting = (node, text) => {
+          if ((node.textContent || '') === text) return;
+          const textNodes = [];
+          const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+          let current = walker.nextNode();
+          while (current !== null) {
+            textNodes.push(current);
+            current = walker.nextNode();
+          }
+          if (text === '' || textNodes.length === 0) {
+            node.textContent = text;
+            return;
+          }
+          const oldText = textNodes.map(item => item.nodeValue || '').join('');
+          if (oldText === text) return;
+          let prefix = 0;
+          while (prefix < oldText.length && prefix < text.length && oldText[prefix] === text[prefix]) prefix += 1;
+          let suffix = 0;
+          while (suffix < oldText.length - prefix && suffix < text.length - prefix
+            && oldText[oldText.length - 1 - suffix] === text[text.length - 1 - suffix]) suffix += 1;
+          const oldEnd = oldText.length - suffix;
+          const inserted = text.slice(prefix, text.length - suffix);
+          const locate = target => {
+            let offset = 0;
+            for (const textNode of textNodes) {
+              const length = (textNode.nodeValue || '').length;
+              if (target <= offset + length) return { node: textNode, offset: target - offset };
+              offset += length;
+            }
+            const last = textNodes[textNodes.length - 1];
+            return { node: last, offset: (last.nodeValue || '').length };
+          };
+          const start = locate(prefix);
+          const end = locate(oldEnd);
+          const range = document.createRange();
+          range.setStart(start.node, start.offset);
+          range.setEnd(end.node, end.offset);
+          range.deleteContents();
+          if (inserted !== '') range.insertNode(document.createTextNode(inserted));
+        };
+
         const endEdit = commit => {
           const active = pageEditRef.current;
           if (active === null) return;
@@ -694,12 +735,11 @@ window.__ModuleLoader__.load({
           node.removeAttribute('contenteditable');
           node.classList.remove('dxp-editing');
           if (!commit) {
-            node.textContent = active.fallback;
+            node.innerHTML = active.baseHTML;
             applyEdit(active.id, active.previous);
             return;
           }
           const text = (node.innerText || '').replace(/\r/g, '');
-          node.textContent = text;
           if (text === active.blockText) {
             node.classList.remove('dxp-modified');
             applyEdit(active.id, undefined);
@@ -709,19 +749,29 @@ window.__ModuleLoader__.load({
           applyEdit(active.id, text);
         };
 
-        const beginEdit = (node, item) => {
-          if (pageEditRef.current !== null) endEdit(true);
+        const beginEdit = (node, item, event) => {
+          if (pageEditRef.current !== null) {
+            if (pageEditRef.current.node === node) return;
+            endEdit(true);
+          }
           if (node.getAttribute('contenteditable') === 'true') return;
           const current = editsRef.current;
           const previous = Object.prototype.hasOwnProperty.call(current, item.id) ? current[item.id] : undefined;
-          const fallback = previous === undefined ? item.text : previous;
-          node.textContent = fallback;
+          if (previous !== undefined) setTextPreservingFormatting(node, previous);
+          const baseHTML = node.innerHTML;
           node.setAttribute('contenteditable', 'true');
           node.classList.add('dxp-editing');
           node.focus();
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          range.collapse(false);
+          let range = null;
+          if (event && typeof document.caretRangeFromPoint === 'function') {
+            const point = document.caretRangeFromPoint(event.clientX, event.clientY);
+            if (point !== null && node.contains(point.startContainer)) range = point;
+          }
+          if (range === null) {
+            range = document.createRange();
+            range.selectNodeContents(node);
+            range.collapse(false);
+          }
           const selection = window.getSelection();
           if (selection !== null) {
             selection.removeAllRanges();
@@ -750,7 +800,7 @@ window.__ModuleLoader__.load({
             node,
             id: item.id,
             blockText: item.text,
-            fallback,
+            baseHTML,
             previous,
             cleanup: () => {
               node.removeEventListener('input', onInput);
@@ -783,7 +833,7 @@ window.__ModuleLoader__.load({
           for (const [node, item] of pairs) {
             node.dataset.docxBlockId = item.id;
             if (Object.prototype.hasOwnProperty.call(current, item.id)) {
-              node.textContent = current[item.id];
+              setTextPreservingFormatting(node, current[item.id]);
               node.classList.add('dxp-modified');
             }
             if (item.reason !== null) {
@@ -796,7 +846,7 @@ window.__ModuleLoader__.load({
               continue;
             }
             node.classList.add('dxp-editable');
-            node.addEventListener('click', () => beginEdit(node, item));
+            node.addEventListener('click', event => beginEdit(node, item, event));
           }
         };
 

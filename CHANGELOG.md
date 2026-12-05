@@ -19,6 +19,13 @@ All notable changes to this project are recorded here. Versions follow semver.
 
 ### Fixed
 
+- Entering or editing a paragraph in the page view no longer flattens its
+  formatting: the rendered spans (font family, size, colour) are kept instead
+  of being replaced with plain text, and an edit made in the text view is
+  applied to the page without dropping those spans.
+- A click in the page view now places the caret where the click landed instead
+  of moving it to the end of the paragraph, and a further click inside the same
+  paragraph no longer re-enters editing and resets the caret.
 - The page view no longer oscillates between two sizes. Its zoom is computed
   from the document's declared paper width and only recomputed when the panel
   width changes, so a ResizeObserver echo cannot flip the scale.
