@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from docx import Document
-from docx.shared import Pt
+from docx.shared import Pt, RGBColor
 
 from conftest import (
     PLUGIN_ROOT,
@@ -87,6 +87,49 @@ def test_read_does_not_modify_the_file(sample_doc):
     before = sample_doc.read_bytes()
     run_cli('read', sample_doc)
     assert sample_doc.read_bytes() == before
+
+
+def test_read_includes_page_layout(sample_doc):
+    code, payload = run_cli('read', sample_doc)
+    assert code == 0
+    layout = payload['layout']
+    assert layout['page']['widthPt'] > 0
+    items = layout['items']
+    assert items[0]['id'] == 'p:0'
+    assert items[0]['kind'] == 'paragraph'
+    assert items[0]['style'] == 'Heading 1'
+    assert items[0]['runs'][0]['bold'] is True
+
+    table = next(item for item in items if item['kind'] == 'table')
+    cell_ids = [paragraph['id'] for row in table['rows'] for cell in row['cells'] for paragraph in cell['paragraphs']]
+    assert 't:0:1:1:0' in cell_ids
+
+
+def test_layout_keeps_run_formatting(tmp_path):
+    path = tmp_path / 'layout.docx'
+    doc = Document()
+    paragraph = doc.add_paragraph()
+    paragraph.alignment = 1  # center
+    formatted = paragraph.add_run('居中加粗')
+    formatted.bold = True
+    formatted.font.size = Pt(16)
+    formatted.font.name = '宋体'
+    formatted.font.color.rgb = RGBColor(0xC0, 0x39, 0x2B)
+    marker = paragraph.add_run('[1]')
+    marker.font.superscript = True
+    doc.save(str(path))
+
+    code, payload = run_cli('read', path)
+    assert code == 0
+    item = payload['layout']['items'][0]
+    assert item['align'] == 'center'
+    runs = item['runs']
+    assert runs[0]['text'] == '居中加粗'
+    assert runs[0]['bold'] is True
+    assert runs[0]['sizePt'] == 16.0
+    assert runs[0]['font'] == '宋体'
+    assert runs[0]['color'] == '#C0392B'
+    assert runs[1]['vertAlign'] == 'superscript'
 
 
 def test_read_reports_hyperlink_as_locked(tmp_path):

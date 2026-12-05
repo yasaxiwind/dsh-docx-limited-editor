@@ -32,6 +32,23 @@ English | [中文](#中文)
 - Clears a paragraph's or table cell's text when the whole text is deleted:
   the paragraph element, its style and any following paragraphs stay, and the
   block re-opens as an empty (read-only) paragraph.
+- Two views share one edit model: **Text** lists the blocks as inputs, **Page**
+  renders the real document (page size and margins, fonts and sizes, colours,
+  bold/italic/underline, superscript, alignment, indents, spacing, tables,
+  images) and clicking a paragraph or table cell turns it into an inline
+  editor. Both views share the same unsaved-edit state and the same restricted
+  write-back.
+- The page view is rendered in the browser by the vendored
+  [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) and
+  [JSZip](https://stuartk.com/jszip) libraries (Apache-2.0 / MIT, see
+  `THIRD-PARTY-NOTICES.md`), served by the plugin's own Host route — no CDN
+  and no network access. The libraries load only when the page view is opened.
+- Page view limits: automatic pagination is measured from the rendered blocks,
+  so it is close to Word's but not identical; a table taller than a page is not
+  split; tracked changes and fields render as their current text; headers and
+  footers appear only when the document carries them. Editing is still
+  text-only: the write-back refuses structural changes exactly as in the
+  text view.
 - **Save as** writes the current edits to a new `.docx` while leaving the
   original untouched. On Windows it opens the native Explorer save dialog
   (suggested `<name> (副本).docx`, you choose folder and name, overwrite is
@@ -121,8 +138,9 @@ development virtualenv are excluded.
 
 ### 功能
 
-- **两种入口**：预览下拉里选「DOCX 受限编辑」；官方 Office 预览仍保留，用于对照版面。
+- **两种入口**：预览下拉里选「DOCX 受限编辑」；官方 Office 预览仍保留，用于对照版面。面板顶部可在「文本 / 页面」两种视图之间切换。
 - **文字编辑**：段落与表格单元格按块列出，保存前在底部逐块显示修改前后对照。
+- **页面视图**：用 docx-preview 渲染真实页面（纸张尺寸、页边距、字体字号、颜色、加粗/斜体/下划线/上下标、对齐缩进、表格与图片），点击段落或表格单元格即可就地编辑，编辑与文本视图共用同一套未保存状态、diff 写回和版本守卫。渲染库随插件附带、只在打开页面视图时从插件自己的 Host 路由加载（无 CDN、无外网请求），许可见 `THIRD-PARTY-NOTICES.md`。页面视图的自动分页按渲染高度测量，接近 Word 但不完全一致；跨页表格不拆分；只读块按原样显示并标注原因。
 - **格式保留**：字符级 diff 把新文本映射回原 run，未改动的文字保留原字体、字号、颜色、加粗与上下标；同一段里宋体、Times New Roman、Microsoft JhengHei UI 混排也不会被压平。`[1]` 这类上标引用改成 `[9]` 仍是上标。
 - **整段删空**：清空文字后段落元素、样式与后续段落都保留，重新打开显示为空段落（只读）。
 - **另存为**：写入新的 `.docx`，原文档保持不变。Windows 上弹出资源管理器保存窗口（可选目录、改文件名、覆盖确认）；对话框不可用时回退到内联路径输入。

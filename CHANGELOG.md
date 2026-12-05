@@ -2,6 +2,27 @@
 
 All notable changes to this project are recorded here. Versions follow semver.
 
+## Unreleased
+
+### Added
+
+- **Page view** (a second mode beside the text list): renders the real document
+  with the vendored docx-preview/JSZip libraries — page size and margins,
+  fonts, sizes, colours, bold/italic/underline, superscript, alignment,
+  indents, spacing, tables and images — and lets a paragraph or table cell be
+  clicked and edited inline. Automatic pagination measures the rendered blocks;
+  explicit page breaks are kept. Page edits share the same edit state,
+  diff-based write-back, version guard and unsaved-edit cache as the text view.
+- The page-view libraries are served by the plugin's own Host route (no CDN and
+  no outbound requests) and load only when the page view is opened; their
+  licences are recorded in `THIRD-PARTY-NOTICES.md`.
+
+### Fixed
+
+- The page view no longer oscillates between two sizes. Its zoom is computed
+  from the document's declared paper width and only recomputed when the panel
+  width changes, so a ResizeObserver echo cannot flip the scale.
+
 ## 0.2.2 — 2026-12-04
 
 ### Added

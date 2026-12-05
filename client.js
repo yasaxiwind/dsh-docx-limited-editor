@@ -21,6 +21,16 @@ window.__ModuleLoader__.load({
     const API = '/docx-edit/api';
     const FILE_PREFIX = 'dsh-resource://file/';
 
+    const PAGE_CSS = [
+      '.docx-wrapper { background: transparent !important; padding: 8px 0 !important; display: flex; flex-direction: column; align-items: center; gap: 16px; }',
+      '.docx-wrapper > section.docx { margin: 0 !important; box-shadow: 0 2px 12px rgba(0,0,0,0.3); }',
+      '.docx-wrapper p.dxp-editable { cursor: text; }',
+      '.docx-wrapper p.dxp-locked { cursor: default; }',
+      '.docx-wrapper p.dxp-editing { outline: 2px solid rgba(64,128,255,0.65); outline-offset: 2px; background: rgba(64,128,255,0.06); }',
+      '.docx-wrapper p.dxp-modified { background: rgba(201,138,0,0.18); }',
+    ].join('\n');
+
+
     const ZH = {
       'renderer.title': 'DOCX 受限编辑',
       'action.refresh': '刷新',
@@ -39,6 +49,10 @@ window.__ModuleLoader__.load({
       'saveAs.hint': '目标路径：相对文档目录，或绝对路径；已存在的文件不会被覆盖',
       'saveAs.suffix': '副本',
       'saveAs.title': '另存为副本',
+      'mode.text': '文本',
+      'mode.page': '页面',
+      'page.loading': '正在渲染页面…',
+      'page.error': '页面渲染失败。',
       'error.dialog-unavailable': '无法弹出系统保存对话框，已改为手动输入路径。',
       'error.dialog-timeout': '系统保存对话框超时，已改为手动输入路径。',
       'error.target-exists': '目标文件已存在，请换一个文件名。',
@@ -87,6 +101,10 @@ window.__ModuleLoader__.load({
       'saveAs.hint': 'Target path: relative to the document folder, or absolute; an existing file is never overwritten',
       'saveAs.suffix': 'copy',
       'saveAs.title': 'Save a copy as',
+      'mode.text': 'Text',
+      'mode.page': 'Page',
+      'page.loading': 'Rendering pages…',
+      'page.error': 'The page view could not render this document.',
       'error.dialog-unavailable': 'The system save dialog is unavailable; enter the path manually.',
       'error.dialog-timeout': 'The system save dialog timed out; enter the path manually.',
       'error.target-exists': 'The target file already exists; choose another name.',
@@ -177,6 +195,33 @@ window.__ModuleLoader__.load({
         throw failure;
       }
       return data;
+    }
+
+    let vendorPromise = null;
+
+    function loadScript(source) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = source;
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error(`cannot load ${source}`));
+        document.head.appendChild(script);
+      });
+    }
+
+    /** Load the page-view libraries once, from this Host plugin's vendor route. */
+    function ensureVendor() {
+      if (vendorPromise === null) {
+        vendorPromise = (async () => {
+          if (!window.JSZip) await loadScript(`${API}/vendor/jszip.min.js`);
+          if (!window.docx) await loadScript(`${API}/vendor/docx-preview.min.js`);
+        })().catch(error => {
+          vendorPromise = null;
+          throw error;
+        });
+      }
+      return vendorPromise;
     }
 
     /** Whether a file path is absolute in either Windows or POSIX spelling. */
@@ -271,6 +316,26 @@ window.__ModuleLoader__.load({
       saveAsLabel: { fontSize: 11, opacity: 0.6 },
       saveAsRow: { display: 'flex', flexDirection: 'column', gap: 6 },
       saveAsError: { fontSize: 12, color: 'var(--dsw-alias-label-error, #c0392b)' },
+      segmented: {
+        display: 'flex', border: '1px solid rgba(127,127,127,0.35)', borderRadius: 6,
+        overflow: 'hidden', flex: '0 0 auto',
+      },
+      segment: {
+        background: 'transparent', color: 'inherit', border: 0, padding: '3px 10px',
+        fontSize: 12, cursor: 'pointer', opacity: 0.7,
+      },
+      segmentActive: {
+        background: 'rgba(127,127,127,0.2)', color: 'inherit', border: 0, padding: '3px 10px',
+        fontSize: 12, cursor: 'pointer', fontWeight: 600,
+      },
+      pageWrap: {
+        flex: '1 1 auto', minHeight: 0, overflow: 'auto', padding: '12px 8px',
+        background: 'rgba(127,127,127,0.16)', display: 'flex', flexDirection: 'column',
+        alignItems: 'stretch', gap: 8,
+      },
+      pageCanvas: { display: 'flex', justifyContent: 'center', alignItems: 'flex-start' },
+      pageNote: { fontSize: 12, opacity: 0.65, padding: '4px 8px' },
+      pageError: { fontSize: 12, color: 'var(--dsw-alias-label-error, #c0392b)', padding: '4px 8px', whiteSpace: 'pre-wrap' },
       loading: { padding: 14, opacity: 0.7 },
       list: {
         flex: '1 1 auto', minHeight: 0, overflow: 'auto', padding: '8px 10px',
@@ -310,9 +375,15 @@ window.__ModuleLoader__.load({
 
       const [doc, setDoc] = useState(null);
       const [edits, setEdits] = useState({});
+      const editsRef = useRef({});
+      editsRef.current = edits;
       const [error, setError] = useState(null);
       const [notice, setNotice] = useState(null);
       const [saveAs, setSaveAs] = useState(null);
+      const [mode, setMode] = useState('text');
+      const pageContainerRef = useRef(null);
+      const pageEditRef = useRef(null);
+      const [pageStatus, setPageStatus] = useState({ state: 'idle', error: null });
       const [busy, setBusy] = useState(false);
       const [lastDiff, setLastDiff] = useState(null);
 
@@ -320,8 +391,6 @@ window.__ModuleLoader__.load({
       contentRef.current = content;
       const targetRef = useRef(target);
       targetRef.current = target;
-      const editsRef = useRef({});
-      editsRef.current = edits;
       const readSequence = useRef(0);
       const reported = useRef({ revision: -1, ended: false });
 
@@ -339,7 +408,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await callApi('read', { sessionId: current.sessionId, path: current.path });
           if (sequence !== readSequence.current) return;
-          setDoc({ version: result.version, blocks: result.blocks, stats: result.stats });
+          setDoc({ version: result.version, blocks: result.blocks, stats: result.stats, layout: result.layout ?? null });
           if (owner && owner.kind === 'renderer' && reported.current.revision !== owner.revision) {
             reported.current = { revision: owner.revision, ended: true };
             owner.loaded(result.version);
@@ -396,8 +465,21 @@ window.__ModuleLoader__.load({
         return list;
       }, [doc, edits]);
 
+      const collectDirty = useCallback(() => {
+        if (!doc) return [];
+        const current = editsRef.current;
+        const list = [];
+        for (const block of doc.blocks) {
+          if (!block.editable) continue;
+          const value = Object.prototype.hasOwnProperty.call(current, block.id) ? current[block.id] : block.text;
+          if (value !== block.text) list.push({ id: block.id, text: value });
+        }
+        return list;
+      }, [doc]);
+
       const save = useCallback(async () => {
-        if (!doc || dirty.length === 0) return;
+        const pending = collectDirty();
+        if (!doc || pending.length === 0) return;
         const current = targetRef.current;
         if (!current) return;
         setBusy(true);
@@ -408,9 +490,9 @@ window.__ModuleLoader__.load({
             sessionId: current.sessionId,
             path: current.path,
             expectedVersion: doc.version,
-            edits: dirty.map(item => ({ id: item.id, text: item.text })),
+            edits: pending.map(item => ({ id: item.id, text: item.text })),
           });
-          const sent = dirty.map(item => ({ id: item.id, text: item.text }));
+          const sent = pending.map(item => ({ id: item.id, text: item.text }));
           const sentText = new Map(sent.map(item => [item.id, item.text]));
           const applied = new Set(Array.isArray(result.applied) ? result.applied : sent.map(item => item.id));
           setDoc(previous => previous === null ? previous : {
@@ -432,22 +514,23 @@ window.__ModuleLoader__.load({
           unsavedByKey.delete(key);
           setLastDiff(Array.isArray(result.changed) ? result.changed : []);
           setNotice(translate('status.saved', { count: result.applied.length }));
+          void load();
         } catch (failure) {
           setError(failure);
         } finally {
           setBusy(false);
         }
-      }, [doc, dirty, key]);
+      }, [doc, key, collectDirty]);
 
       useEffect(() => {
         const onKeyDown = event => {
           if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
           event.preventDefault();
-          if (dirty.length > 0 && !busy) void save();
+          if (!busy) void save();
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-      }, [dirty, busy, save]);
+      }, [busy, save]);
 
       const pickSavePath = useCallback(async () => {
         if (!doc || !target) return;
@@ -546,6 +629,310 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const pageSequence = useMemo(() => {
+        if (!doc || !doc.layout) return [];
+        const sequence = [];
+        for (const item of doc.layout.items) {
+          if (item.kind === 'paragraph') {
+            sequence.push({ id: item.id, text: item.text, reason: item.reason });
+            continue;
+          }
+          if (item.kind !== 'table') continue;
+          for (const row of item.rows) {
+            for (const cell of row.cells) {
+              for (const paragraph of cell.paragraphs) {
+                sequence.push({ id: paragraph.id, text: paragraph.text, reason: paragraph.reason });
+              }
+            }
+          }
+        }
+        return sequence;
+      }, [doc]);
+
+      const loadBytes = useCallback(async (sessionId, filePath) => {
+        const response = await fetch(`${API}/bytes`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId, path: filePath }),
+          credentials: 'same-origin',
+        });
+        if (!response.ok) {
+          let data = null;
+          try {
+            data = await response.json();
+          } catch {
+            data = null;
+          }
+          const failure = new Error((data && data.error && data.error.message) || translate('error.http', { status: response.status }));
+          failure.code = (data && data.error && data.error.code) || `http-${response.status}`;
+          throw failure;
+        }
+        return response.arrayBuffer();
+      }, []);
+
+      useEffect(() => {
+        if (mode !== 'page' || !doc || !target) return undefined;
+        const container = pageContainerRef.current;
+        if (!container) return undefined;
+        let cancelled = false;
+        let observer = null;
+
+        const applyEdit = (id, text) => {
+          const next = { ...editsRef.current };
+          if (text === undefined) delete next[id];
+          else next[id] = text;
+          editsRef.current = next;
+          setEdits(next);
+        };
+
+        const endEdit = commit => {
+          const active = pageEditRef.current;
+          if (active === null) return;
+          pageEditRef.current = null;
+          active.cleanup();
+          const node = active.node;
+          node.removeAttribute('contenteditable');
+          node.classList.remove('dxp-editing');
+          if (!commit) {
+            node.textContent = active.fallback;
+            applyEdit(active.id, active.previous);
+            return;
+          }
+          const text = (node.innerText || '').replace(/\r/g, '');
+          node.textContent = text;
+          if (text === active.blockText) {
+            node.classList.remove('dxp-modified');
+            applyEdit(active.id, undefined);
+            return;
+          }
+          node.classList.add('dxp-modified');
+          applyEdit(active.id, text);
+        };
+
+        const beginEdit = (node, item) => {
+          if (pageEditRef.current !== null) endEdit(true);
+          if (node.getAttribute('contenteditable') === 'true') return;
+          const current = editsRef.current;
+          const previous = Object.prototype.hasOwnProperty.call(current, item.id) ? current[item.id] : undefined;
+          const fallback = previous === undefined ? item.text : previous;
+          node.textContent = fallback;
+          node.setAttribute('contenteditable', 'true');
+          node.classList.add('dxp-editing');
+          node.focus();
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          range.collapse(false);
+          const selection = window.getSelection();
+          if (selection !== null) {
+            selection.removeAllRanges();
+            selection.addRange(range);
+          }
+          const onInput = () => {
+            const value = (node.innerText || '').replace(/\r/g, '');
+            applyEdit(item.id, value === item.text ? undefined : value);
+            node.classList.toggle('dxp-modified', value !== item.text);
+          };
+          const onKeyDown = event => {
+            if (event.key === 'Enter' && !event.isComposing) {
+              event.preventDefault();
+              node.blur();
+            }
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              endEdit(false);
+            }
+          };
+          const onBlur = () => { endEdit(true); };
+          node.addEventListener('input', onInput);
+          node.addEventListener('keydown', onKeyDown);
+          node.addEventListener('blur', onBlur, { once: true });
+          pageEditRef.current = {
+            node,
+            id: item.id,
+            blockText: item.text,
+            fallback,
+            previous,
+            cleanup: () => {
+              node.removeEventListener('input', onInput);
+              node.removeEventListener('keydown', onKeyDown);
+              node.removeEventListener('blur', onBlur);
+            },
+          };
+        };
+
+        const normalize = value => value.replace(/\s+/g, ' ').trim();
+
+        const decorate = () => {
+          const nodes = Array.from(container.querySelectorAll('p'));
+          const pairs = [];
+          if (nodes.length === pageSequence.length) {
+            nodes.forEach((node, index) => pairs.push([node, pageSequence[index]]));
+          } else {
+            let cursor = 0;
+            for (const node of nodes) {
+              const text = normalize(node.textContent || '');
+              if (text === '') continue;
+              const index = pageSequence.findIndex((item, position) => position >= cursor && normalize(item.text) === text);
+              if (index >= 0) {
+                pairs.push([node, pageSequence[index]]);
+                cursor = index + 1;
+              }
+            }
+          }
+          const current = editsRef.current;
+          for (const [node, item] of pairs) {
+            node.dataset.docxBlockId = item.id;
+            if (Object.prototype.hasOwnProperty.call(current, item.id)) {
+              node.textContent = current[item.id];
+              node.classList.add('dxp-modified');
+            }
+            if (item.reason !== null) {
+              node.classList.add('dxp-locked');
+              node.title = reasonText(item.reason);
+              node.addEventListener('click', event => {
+                event.stopPropagation();
+                setNotice(reasonText(item.reason));
+              });
+              continue;
+            }
+            node.classList.add('dxp-editable');
+            node.addEventListener('click', () => beginEdit(node, item));
+          }
+        };
+
+        const splitPages = () => {
+          const wrapper = container.querySelector('.docx-wrapper');
+          if (wrapper === null) return;
+          wrapper.style.zoom = '1';
+          const lengthToPx = value => {
+            const match = /^\s*([\d.]+)\s*(pt|px)?\s*$/u.exec(value || '');
+            if (match === null) return 0;
+            const number = Number(match[1]);
+            return match[2] === 'pt' ? (number * 4) / 3 : number;
+          };
+          const sections = Array.from(wrapper.querySelectorAll('section.docx'));
+          for (const section of sections) {
+            const article = section.querySelector(':scope > article');
+            if (article === null) continue;
+            const children = Array.from(article.children);
+            if (children.length === 0) continue;
+            const style = getComputedStyle(section);
+            const paddingTop = parseFloat(style.paddingTop) || 0;
+            const paddingBottom = parseFloat(style.paddingBottom) || 0;
+            const pageHeight = lengthToPx(section.style.minHeight) || ((792 * 4) / 3);
+            const articleStyle = getComputedStyle(article);
+            const marginTop = parseFloat(articleStyle.marginTop) || 0;
+            const marginBottom = parseFloat(articleStyle.marginBottom) || 0;
+            const available = pageHeight - paddingTop - paddingBottom - marginTop - marginBottom;
+            if (available <= 0) continue;
+            const articleRect = article.getBoundingClientRect();
+            const tops = children.map(child => child.getBoundingClientRect().top - articleRect.top);
+            const heights = children.map((child, index) => {
+              const next = index + 1 < children.length ? tops[index + 1] : articleRect.height;
+              return Math.max(1, next - tops[index]);
+            });
+            const chunks = [];
+            let current = [];
+            let used = 0;
+            children.forEach((child, index) => {
+              const height = heights[index];
+              if (current.length > 0 && used + height > available) {
+                chunks.push(current);
+                current = [];
+                used = 0;
+              }
+              current.push(child);
+              used += height;
+            });
+            if (current.length > 0) chunks.push(current);
+            if (chunks.length <= 1) continue;
+            const parent = section.parentElement;
+            for (const chunk of chunks) {
+              const clone = section.cloneNode(false);
+              clone.style.height = `${pageHeight}px`;
+              clone.style.minHeight = `${pageHeight}px`;
+              clone.style.overflow = 'hidden';
+              const clonedArticle = article.cloneNode(false);
+              for (const child of chunk) clonedArticle.appendChild(child);
+              clone.appendChild(clonedArticle);
+              parent.insertBefore(clone, section);
+            }
+            parent.removeChild(section);
+          }
+        };
+
+        setPageStatus({ state: 'loading', error: null });
+        void (async () => {
+          try {
+            await ensureVendor();
+            if (cancelled) return;
+            const buffer = await loadBytes(target.sessionId, target.path);
+            if (cancelled) return;
+            container.innerHTML = '';
+            await window.docx.renderAsync(buffer, container, undefined, {
+              className: 'docx',
+              inWrapper: true,
+              breakPages: true,
+              ignoreWidth: false,
+              ignoreHeight: false,
+              renderHeaders: true,
+              renderFooters: true,
+              renderFootnotes: true,
+              renderEndnotes: true,
+              useBase64URL: true,
+            });
+            if (cancelled) {
+              container.innerHTML = '';
+              return;
+            }
+            splitPages();
+            decorate();
+            let lastWidth = -1;
+            const fit = () => {
+              const wrapper = container.querySelector('.docx-wrapper');
+              const section = container.querySelector('section.docx');
+              if (wrapper === null || section === null) return;
+              const available = container.clientWidth - 16;
+              if (available <= 0) return;
+              const declared = section.style.width || '';
+              const value = parseFloat(declared);
+              const width = Number.isFinite(value) && value > 0
+                ? (declared.endsWith('pt') ? (value * 4) / 3 : value)
+                : section.getBoundingClientRect().width;
+              if (width <= 0) return;
+              wrapper.style.zoom = String(Math.min(1, available / width));
+            };
+            fit();
+            lastWidth = container.clientWidth;
+            observer = new ResizeObserver(() => {
+              if (container.clientWidth === lastWidth) return;
+              lastWidth = container.clientWidth;
+              fit();
+            });
+            observer.observe(container);
+            setPageStatus({ state: 'ready', error: null });
+          } catch (failure) {
+            if (!cancelled) setPageStatus({ state: 'error', error: failure });
+          }
+        })();
+
+        return () => {
+          cancelled = true;
+          if (observer !== null) observer.disconnect();
+          if (pageEditRef.current !== null) endEdit(true);
+          container.innerHTML = '';
+        };
+      }, [mode, doc, target, pageSequence, loadBytes]);
+
+      const pagePane = mode === 'page'
+        ? h('div', { style: styles.pageWrap },
+          pageStatus.state === 'loading' ? h('div', { style: styles.pageNote }, translate('page.loading')) : null,
+          pageStatus.state === 'error'
+            ? h('div', { style: styles.pageError }, localizedError(pageStatus.error))
+            : null,
+          h('div', { ref: pageContainerRef, style: styles.pageCanvas }))
+        : null;
+
       const diffNodes = (lastDiff || []).map(item => h('div', { key: item.id, style: styles.diffRow },
         h('div', { style: styles.diffLabel }, labelById.get(item.id) || item.id),
         h('div', { style: styles.diffBefore }, item.before === '' ? translate('empty.text') : item.before),
@@ -554,6 +941,7 @@ window.__ModuleLoader__.load({
       const conflictHint = error && error.code === 'conflict' ? translate('error.conflictHint') : '';
 
       return h('div', { style: styles.root },
+        h('style', { key: 'page-css' }, PAGE_CSS),
         h('div', { style: styles.toolbar },
           h('div', { style: styles.meta },
             h('div', { style: styles.path },
@@ -564,6 +952,17 @@ window.__ModuleLoader__.load({
                 ? translate('status.unsaved', { count: dirty.length })
                 : (doc ? translate('status.noChanges') : translate('status.reading')))),
           h('div', { style: styles.actions },
+            h('div', { style: styles.segmented },
+              h('button', {
+                type: 'button',
+                style: mode === 'text' ? styles.segmentActive : styles.segment,
+                onClick: () => setMode('text'),
+              }, translate('mode.text')),
+              h('button', {
+                type: 'button',
+                style: mode === 'page' ? styles.segmentActive : styles.segment,
+                onClick: () => setMode('page'),
+              }, translate('mode.page'))),
             h('button', { type: 'button', style: styles.button, disabled: busy, onClick: () => { void load(); } },
               translate('action.refresh')),
             h('button', { type: 'button', style: styles.button, disabled: busy || !doc, onClick: () => { void pickSavePath(); } },
@@ -600,7 +999,7 @@ window.__ModuleLoader__.load({
               }, translate('action.saveCopy')))),
           saveAs.error ? h('div', { style: styles.saveAsError }, localizedError(saveAs.error)) : null) : null,
         busy && !doc ? h('div', { style: styles.loading }, translate('status.loading')) : null,
-        doc ? h('div', { style: styles.list }, blockNodes) : null,
+        doc && mode === 'page' ? pagePane : (doc ? h('div', { style: styles.list }, blockNodes) : null),
         lastDiff && lastDiff.length > 0 ? h('div', { style: styles.diff },
           h('div', { style: styles.diffTitle }, translate('diff.title')),
           diffNodes) : null,
