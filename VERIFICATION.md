@@ -55,7 +55,7 @@ release.
 | Repository | https://github.com/yasaxiwind/dsh-docx-limited-editor |
 | Release | https://github.com/yasaxiwind/dsh-docx-limited-editor/releases/tag/v0.3.0 |
 | Release gate | `release:check` green before publishing (60 python + 10 node tests, 19 packed files) |
-| GitHub Actions | pending |
+| GitHub Actions | `CI` and `Release` workflows completed `success` for `07f62c8` |
 
 Post-release notes for 0.3.0:
 
