@@ -383,6 +383,7 @@ window.__ModuleLoader__.load({
       const [mode, setMode] = useState('text');
       const pageContainerRef = useRef(null);
       const pageEditRef = useRef(null);
+      const pageScrollRef = useRef({ key: '', top: 0 });
       const [pageStatus, setPageStatus] = useState({ state: 'idle', error: null });
       const [busy, setBusy] = useState(false);
       const [lastDiff, setLastDiff] = useState(null);
@@ -674,6 +675,7 @@ window.__ModuleLoader__.load({
         if (mode !== 'page' || !doc || !target) return undefined;
         const container = pageContainerRef.current;
         if (!container) return undefined;
+        const scrollHost = container.parentElement ?? container;
         let cancelled = false;
         let observer = null;
 
@@ -813,7 +815,10 @@ window.__ModuleLoader__.load({
         const normalize = value => value.replace(/\s+/g, ' ').trim();
 
         const decorate = () => {
-          const nodes = Array.from(container.querySelectorAll('p'));
+          const bodyParagraphs = container.querySelectorAll('.docx-wrapper section.docx article p');
+          const nodes = bodyParagraphs.length > 0
+            ? Array.from(bodyParagraphs)
+            : Array.from(container.querySelectorAll('.docx-wrapper p'));
           const pairs = [];
           if (nodes.length === pageSequence.length) {
             nodes.forEach((node, index) => pairs.push([node, pageSequence[index]]));
@@ -887,24 +892,39 @@ window.__ModuleLoader__.load({
             children.forEach((child, index) => {
               const height = heights[index];
               if (current.length > 0 && used + height > available) {
-                chunks.push(current);
+                chunks.push({ children: current, height: used });
                 current = [];
                 used = 0;
               }
               current.push(child);
               used += height;
             });
-            if (current.length > 0) chunks.push(current);
+            if (current.length > 0) chunks.push({ children: current, height: used });
             if (chunks.length <= 1) continue;
             const parent = section.parentElement;
             for (const chunk of chunks) {
+              // A single block taller than the page makes this sheet grow instead
+              // of being clipped; splitting a paragraph or a table row is out of
+              // scope, so the page is allowed to be taller than the paper.
+              const boxHeight = Math.max(
+                pageHeight,
+                chunk.height + paddingTop + paddingBottom + marginTop + marginBottom,
+              );
               const clone = section.cloneNode(false);
-              clone.style.height = `${pageHeight}px`;
-              clone.style.minHeight = `${pageHeight}px`;
+              clone.style.height = `${boxHeight}px`;
+              clone.style.minHeight = `${boxHeight}px`;
               clone.style.overflow = 'hidden';
-              const clonedArticle = article.cloneNode(false);
-              for (const child of chunk) clonedArticle.appendChild(child);
-              clone.appendChild(clonedArticle);
+              // Keep the header/footer (and any other non-article children) on
+              // every page; only the body article is split.
+              for (const child of Array.from(section.children)) {
+                if (child === article) {
+                  const clonedArticle = article.cloneNode(false);
+                  for (const chunkChild of chunk.children) clonedArticle.appendChild(chunkChild);
+                  clone.appendChild(clonedArticle);
+                } else {
+                  clone.appendChild(child.cloneNode(true));
+                }
+              }
               parent.insertBefore(clone, section);
             }
             parent.removeChild(section);
@@ -970,9 +990,22 @@ window.__ModuleLoader__.load({
           cancelled = true;
           if (observer !== null) observer.disconnect();
           if (pageEditRef.current !== null) endEdit(true);
+          pageScrollRef.current = { key, top: scrollHost.scrollTop };
           container.innerHTML = '';
         };
       }, [mode, doc, target, pageSequence, loadBytes]);
+
+      // Restore the reading position once the "rendering" notice is gone; the
+      // notice is part of the scroll content, so restoring while it is shown
+      // leaves the page shifted by its height.
+      useEffect(() => {
+        if (mode !== 'page' || pageStatus.state !== 'ready') return;
+        const container = pageContainerRef.current;
+        const scrollHost = container ? container.parentElement : null;
+        if (scrollHost !== null && pageScrollRef.current.key === key) {
+          scrollHost.scrollTop = pageScrollRef.current.top;
+        }
+      }, [mode, pageStatus.state, key]);
 
       const pagePane = mode === 'page'
         ? h('div', { style: styles.pageWrap },

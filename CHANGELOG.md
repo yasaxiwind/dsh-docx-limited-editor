@@ -26,6 +26,10 @@ All notable changes to this project are recorded here. Versions follow semver.
 - A click in the page view now places the caret where the click landed instead
   of moving it to the end of the paragraph, and a further click inside the same
   paragraph no longer re-enters editing and resets the caret.
+- A page sheet now grows when a single block (a long paragraph or a large
+  table) is taller than the paper instead of clipping it. Split pages keep
+  their headers and footers, and only body paragraphs are mapped to editable
+  blocks. The reading position survives the re-render after a save.
 - The page view no longer oscillates between two sizes. Its zoom is computed
   from the document's declared paper width and only recomputed when the panel
   width changes, so a ResizeObserver echo cannot flip the scale.
