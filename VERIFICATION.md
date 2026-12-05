@@ -1,15 +1,15 @@
-# Verification — 0.2.2
+# Verification — 0.3.0
 
-Host: DSH `0.2.2-rc.5` (Web GUI, Windows). Date: 2026-12-04.
+Host: DSH `0.2.2-rc.5` (Web GUI, Windows). Date: 2026-12-05.
 
 ## Automated
 
 | Check | Command | Result |
 |---|---|---|
-| Python contract suite | `pytest tests -p no:cacheprovider` (dev virtualenv, pytest 9.2.0, python-docx) | 58 passed |
+| Python contract suite | `pytest tests -p no:cacheprovider` (dev virtualenv, pytest 9.2.0, python-docx) | 60 passed |
 | Host route tests | `node --test tests/host/*.test.mjs` | 10 passed |
-| Package verification | `node scripts/verify-package.mjs` | ok — 14 packed files, version 0.2.2 |
-| Tarball contents | `npm pack --dry-run --json` | matches the allowlist; no tests, virtualenv, caches or tarballs |
+| Package verification | `node scripts/verify-package.mjs` | ok — 19 packed files, version 0.3.0 |
+| Tarball contents | `npm pack --dry-run --json` | matches the allowlist; vendor libs and notices included, no tests, virtualenv, caches or tarballs |
 | JSON encoding | BOM scan over packed files and release documents | no BOM |
 | Secret/local-path scan | `scripts/verify-package.mjs` patterns | no matches |
 
@@ -18,24 +18,50 @@ release.
 
 ## Manual, in the real Web GUI
 
-- A paragraph with an inline comment anchor is read-only and shows the
-  `inline-mark` reason; a heading whose bookmark encloses the whole paragraph
-  stays editable and keeps the bookmark around the edited text.
-- A normal paragraph edit saved normally; `Ctrl+S` saved it and the file on disk
-  read back with the new text.
-- Switching A → B → A restored A's unsaved edit and showed
-  "已恢复 1 处未保存修改"; the panel stayed responsive while switching.
-- A file opened by its absolute path outside the Session workspace is accepted,
-  marked **Outside workspace** / 工作区外 and written back in place.
-- Mixed 宋体 / Times New Roman / superscript `[1]` formatting survives an edit;
-  clearing a paragraph keeps its element and style.
-- **Save as** opens the native Explorer dialog and writes a copy without
-  touching the original.
-- Read-only blocks list their reason, an unknown block id returns `stale-block`,
-  a stale file returns `conflict` (409), unauthenticated requests return 401 and
-  a workspace escape returns 403.
+- The text view lists paragraphs and table cells, keeps unsaved edits when
+  switching documents and restores them with a notice; `Ctrl+S` saves.
+- Locked blocks show their reason (inline marks, hyperlinks, drawings, empty
+  paragraphs, merged cells); a normal paragraph edit keeps mixed fonts, colours
+  and superscript citations.
+- The page view renders the A4 page with title, paragraph and table; clicking a
+  paragraph enters inline editing without changing its font or size, places the
+  caret at the click, and keeps the spans while typing.
+- A table cell can be edited in the page view and saved; the file on disk reads
+  back with the new cell text.
+- A block taller than a page grows that sheet instead of being clipped; split
+  pages keep their headers/footers, and header/footer paragraphs are not mapped
+  to body blocks.
+- Saving from the page view restores the reading position after the re-render.
+- The last save's before/after diff is shown; a stale file returns `conflict`
+  (409), an unknown block id `stale-block`, unauthenticated requests 401 and a
+  workspace escape 403.
 - Switching the app language to English and back re-renders the panel in both
   languages without a reload.
+- Screenshots for the README were captured from this build (text view, saved
+  diff, page view, inline editing) and are committed under `screenshots/`.
+
+## Publish record (0.3.0)
+
+| Check | Value |
+|---|---|
+| npm package | `dsh-docx-limited-editor@0.3.0` |
+| Published | pending |
+| `dist-tags` | `latest: 0.3.0` |
+| shasum | pending |
+| integrity | pending |
+| Registry tarball | pending |
+| npmmirror | pending |
+| Install command | `dsh plugin --profile <profile> add dsh-docx-limited-editor@0.3.0` |
+| Repository | https://github.com/yasaxiwind/dsh-docx-limited-editor |
+| Release | https://github.com/yasaxiwind/dsh-docx-limited-editor/releases/tag/v0.3.0 |
+| Release gate | `release:check` green before publishing (60 python + 10 node tests, 19 packed files) |
+| GitHub Actions | pending |
+
+Post-release notes for 0.3.0:
+
+- Pending.
+
+## Earlier records
 
 ## Publish record (0.2.2)
 
