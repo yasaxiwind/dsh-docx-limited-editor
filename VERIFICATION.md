@@ -45,12 +45,12 @@ release.
 | Check | Value |
 |---|---|
 | npm package | `dsh-docx-limited-editor@0.3.0` |
-| Published | pending |
+| Published | 2026-12-05 20:12 CST (12:12 UTC) |
 | `dist-tags` | `latest: 0.3.0` |
-| shasum | pending |
-| integrity | pending |
-| Registry tarball | pending |
-| npmmirror | pending |
+| shasum | `d0e41d29eda58ba6a54a2da611a7ef31c9717849` |
+| integrity | `sha512-EZbI+07/kMt8bRAjVQGi8NBVybO7XuZ9AkjiA+LvP9fJ2dfSKU7p9AhlZUzCQmCghOPZ2B0SeqDgGfk/HQ5poQ==` |
+| Registry tarball | downloaded again: 104,921 bytes, 19 files, SHA-1 matches `dist.shasum` |
+| npmmirror | reports `0.3.0` immediately after publishing |
 | Install command | `dsh plugin --profile <profile> add dsh-docx-limited-editor@0.3.0` |
 | Repository | https://github.com/yasaxiwind/dsh-docx-limited-editor |
 | Release | https://github.com/yasaxiwind/dsh-docx-limited-editor/releases/tag/v0.3.0 |
@@ -59,7 +59,12 @@ release.
 
 Post-release notes for 0.3.0:
 
-- Pending.
+- Release tarball SHA-256
+  `ffb9272126784cff4159c07d8cb35e5521a0d333cafbee7c88d13367af6243ec`;
+  the registry download matches the local `npm pack` output byte for byte.
+- The package now ships the vendored `vendor/docx-preview.min.js`,
+  `vendor/jszip.min.js`, their licences and `THIRD-PARTY-NOTICES.md`.
+- npmmirror reported `0.3.0` at the post-publish check.
 
 ## Earlier records
 
