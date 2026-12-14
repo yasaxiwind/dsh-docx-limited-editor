@@ -52,12 +52,12 @@ release.
 | Check | Value |
 |---|---|
 | npm package | `dsh-docx-limited-editor@0.3.1` |
-| Published | pending |
+| Published | 2026-12-14 22:18 CST (14:18 UTC) |
 | `dist-tags` | `latest: 0.3.1` |
-| shasum | pending |
-| integrity | pending |
-| Registry tarball | pending |
-| npmmirror | pending |
+| shasum | `979fbab84ee1b10a663633ebbc96f18e258104de` |
+| integrity | `sha512-KJYZB2eYlZWVztsu0ydhC0iS4uNSf3VenSByQjzTS5d32Bt8kJa/Ylo5jL0MkY38HMA5UQtClklfrtz6cJDGyg==` |
+| Registry tarball | downloaded again: 105,271 bytes, 19 files, SHA-1 matches `dist.shasum` |
+| npmmirror | still reports `0.3.0` at the post-publish check (mirror lag) |
 | Install command | `dsh plugin --profile <profile> add dsh-docx-limited-editor@0.3.1` |
 | Repository | https://github.com/yasaxiwind/dsh-docx-limited-editor |
 | Release | https://github.com/yasaxiwind/dsh-docx-limited-editor/releases/tag/v0.3.1 |
@@ -66,7 +66,14 @@ release.
 
 Post-release notes for 0.3.1:
 
-- Pending.
+- Release tarball SHA-256
+  `281ef3e3b1e3950c6682072dd815224b6fee8c56d73d419ebccb7eafece0f7cf`;
+  the registry download matches the local `npm pack` output.
+- The npm tarball endpoint returned 404 for about three minutes after the
+  metadata appeared; a cache-busting download then returned the 19-file tarball
+  with the expected SHA-1.
+- npmmirror still reported `0.3.0` at the post-publish check; npm `latest` was
+  already `0.3.1`.
 
 ## Earlier records
 
