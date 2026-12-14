@@ -534,7 +534,12 @@ function createHandler(ctx) {
         await serveVendor(res, pathname.slice(`${API_PREFIX}/vendor/`.length));
         return;
       }
-      const rejection = ctx.connection.requestRejection(req);
+      // DSH 0.3 routes are admitted by WebServer before this handler; older
+      // releases still expose the manual Connection fence, so keep it when
+      // present. The registration below also asks for authenticated access.
+      const rejection = typeof ctx.connection?.requestRejection === 'function'
+        ? ctx.connection.requestRejection(req)
+        : undefined;
       if (rejection !== undefined) {
         res.writeHead(rejection, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
         res.end(rejection === 401 ? 'unauthorized' : 'forbidden');
@@ -581,7 +586,12 @@ function createHandler(ctx) {
  */
 export function apply(ctx) {
   ctx.effect(
-    () => ctx.webServer.register({ kind: 'prefix', path: API_PREFIX, handler: createHandler(ctx) }),
+    () => ctx.webServer.register({
+      kind: 'prefix',
+      path: API_PREFIX,
+      auth: 'required',
+      handler: createHandler(ctx),
+    }),
     'docx-limited-editor: api routes',
   );
 }

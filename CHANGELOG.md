@@ -2,6 +2,17 @@
 
 All notable changes to this project are recorded here. Versions follow semver.
 
+## Unreleased
+
+### Fixed
+
+- DSH `0.3.0-rc.2` compatibility: WebServer now admits routes before the
+  handler and Connection no longer exposes `requestRejection`. The API prefix
+  registers with `auth: 'required'`, and the legacy Connection fence is used
+  only when that method still exists. Verified on `0.3.0-rc.2` with text
+  read/edit/save, page view and inline editing, vendor/bytes routes, and a 401
+  for unauthenticated requests.
+
 ## 0.3.0 — 2026-12-05
 
 ### Added
