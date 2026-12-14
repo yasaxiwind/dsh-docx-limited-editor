@@ -2,7 +2,7 @@
 
 All notable changes to this project are recorded here. Versions follow semver.
 
-## Unreleased
+## 0.3.1 — 2026-12-14
 
 ### Fixed
 
@@ -10,8 +10,9 @@ All notable changes to this project are recorded here. Versions follow semver.
   handler and Connection no longer exposes `requestRejection`. The API prefix
   registers with `auth: 'required'`, and the legacy Connection fence is used
   only when that method still exists. Verified on `0.3.0-rc.2` with text
-  read/edit/save, page view and inline editing, vendor/bytes routes, and a 401
-  for unauthenticated requests.
+  read/edit/save, page view and inline editing, vendor/bytes routes, a 401 for
+  unauthenticated requests, and the native Windows **Save as** dialog (it wrote
+  the copy and left the original untouched).
 
 ## 0.3.0 — 2026-12-05
 

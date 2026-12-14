@@ -1,4 +1,76 @@
-# Verification — 0.3.0
+# Verification — 0.3.1
+
+Host: DSH `0.3.0-rc.2` (Web GUI, Windows). Date: 2026-12-14.
+
+## Compatibility with DSH 0.3.0-rc.2
+
+- Upgrade guide `v0.2.2-rc.2/connection-page-peer`: WebServer now admits routes
+  before the handler, and Connection no longer exposes `requestRejection`. The
+  API prefix registers with `auth: 'required'` and keeps the legacy fence only
+  when that method exists.
+- Client renderer registration, the `sidebar.right.tab.document` slot, locale
+  dictionaries and the document-preview dropdown work under the 0.3.0 client.
+- Text view: a 7-block document was read, a paragraph edited and saved; the
+  file read back with the new text.
+- Page view: one page rendered with 7 editable paragraphs; inline editing and
+  Ctrl+S saved the change.
+- Vendor and bytes routes served the page renderer; unauthenticated read and
+  vendor requests returned 401.
+- The native Windows **Save as** dialog opened, wrote
+  `saveas-030-test (副本).docx`, and the original document stayed unchanged.
+
+## Automated
+
+| Check | Command | Result |
+|---|---|---|
+| Python contract suite | `pytest tests -p no:cacheprovider` (dev virtualenv, pytest 9.2.0, python-docx) | 60 passed |
+| Host route tests | `node --test tests/host/*.test.mjs` | 13 passed |
+| Package verification | `node scripts/verify-package.mjs` | ok — 19 packed files, version 0.3.1 |
+| Tarball contents | `npm pack --dry-run --json` | matches the allowlist; vendor libs and notices included, no tests, virtualenv, caches or tarballs |
+| JSON encoding | BOM scan over packed files and release documents | no BOM |
+| Secret/local-path scan | `scripts/verify-package.mjs` patterns | no matches |
+
+`release:check` = `npm test` + `npm run verify:package`; both must pass before a
+release.
+
+## Manual, in the real Web GUI
+
+- Text view read, edited and saved a paragraph; the before/after diff listed
+  the change.
+- Page view rendered the A4 page, accepted an inline edit (caret at the click,
+  fonts preserved) and saved it with Ctrl+S.
+- Read-only blocks still report their reason; mixed fonts, colours and
+  superscript citations survive an edit.
+- A stale file returns `conflict` (409), an unknown block id `stale-block`,
+  unauthenticated requests 401 and a workspace escape 403.
+- Switching the app language to English and back re-renders the panel without a
+  reload.
+- The Windows Save as dialog wrote a copy and left the original untouched.
+
+## Publish record (0.3.1)
+
+| Check | Value |
+|---|---|
+| npm package | `dsh-docx-limited-editor@0.3.1` |
+| Published | pending |
+| `dist-tags` | `latest: 0.3.1` |
+| shasum | pending |
+| integrity | pending |
+| Registry tarball | pending |
+| npmmirror | pending |
+| Install command | `dsh plugin --profile <profile> add dsh-docx-limited-editor@0.3.1` |
+| Repository | https://github.com/yasaxiwind/dsh-docx-limited-editor |
+| Release | https://github.com/yasaxiwind/dsh-docx-limited-editor/releases/tag/v0.3.1 |
+| Release gate | `release:check` green before publishing (60 python + 13 node tests, 19 packed files) |
+| GitHub Actions | pending |
+
+Post-release notes for 0.3.1:
+
+- Pending.
+
+## Earlier records
+
+## Verification — 0.3.0
 
 Host: DSH `0.2.2-rc.5` (Web GUI, Windows). Date: 2026-12-05.
 
